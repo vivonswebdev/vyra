@@ -10,10 +10,12 @@ import "@fontsource/caveat/600.css";
 import "@fontsource/jetbrains-mono/700.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { analyze, planBounds, type Design } from "@vyra/engine";
+import { analyze, EXPORT_FORMATS, findHoop, findMachine, planBounds, type Design, type ExportFormat } from "@vyra/engine";
 import { renderPlan } from "@vyra/engine/browser";
-import { get, Icon, Segmented, Spinner, useErrorText, useI18n, useToast } from "@vyra/ui";
-import type { ProjectDTO } from "@vyra/shared";
+import { ApiError, get, Icon, post, saveBlob, Segmented, Spinner, useErrorText, useI18n, useToast } from "@vyra/ui";
+import type { ExportDTO, ProjectDTO } from "@vyra/shared";
+import { buildPack, type EmbroideryFiles } from "../atelier/export/production.js";
+import { STUDIO_DICTS } from "../i18n.js";
 import { Atlas, FONTS, fontOf, pickLayer, type AtelierLayer, type EmbroideryArt, type ImageLayer, type Placement, type PrintType, type RenderMode, type ShapeLayer, type TextLayer } from "../atelier/atlas.js";
 import { clampToSheet, pieceToSheet, sheetExtent, sheetToPiece } from "../atelier/sheet.js";
 import { AUTO_INK_DARK, autoInk, clampToPiece, GARMENTS, layoutFor, PIECES, type Garment, type GarmentId, type Layout, type PieceId } from "../atelier/garments.js";
@@ -152,6 +154,7 @@ const ICON = {
   redo: "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3",
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
   reset: "M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5",
+  export: "M12 3v12M7 10l5 5 5-5M5 21h14",
 };
 
 /** Vignette d'un calque dans la liste : l'image, la forme dans sa couleur, le texte dans sa police. */
@@ -176,6 +179,7 @@ function Toggle({ id, label, checked, onChange }: { id: string; label: string; c
 }
 
 function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: ReturnType<typeof useI18n>["t"]; lang: string; toast: (m: string) => void }) {
+  const errText = useErrorText();
   const saved = useMemo(() => loadSaved(project.id), [project.id]);
   const art = useMemo(() => embroideryArt(project), [project]);
   const embThumb = useMemo(() => (art ? art.canvas.toDataURL("image/png") : null), [art]);
@@ -487,6 +491,58 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, selected]);
 
+  // Pack de production : impressions à taille réelle, fiche technique, aperçus et broderie, dans un ZIP.
+  const [exporting, setExporting] = useState<string | null>(null);
+  const exportPack = async () => {
+    if (exporting) return;
+    setExporting(t("at.ex.start"));
+    try {
+      // La fiche PDF s'écrit en caractères latins : en arabe, elle est rédigée en anglais.
+      const pdfLang = (lang === "ar" ? "en" : lang) as keyof typeof STUDIO_DICTS;
+      const dict = STUDIO_DICTS[pdfLang] as Record<string, string>;
+      const tr = (key: string, params?: Record<string, string | number>) =>
+        (dict[key] ?? key).replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ""));
+      // Broderie : fichiers produits par le serveur (contrôle qualité et historique des exports).
+      let embroidery: EmbroideryFiles | null = null;
+      if (project.design) {
+        const st = project.settings ?? {};
+        const a = analyze(project.design as Design, st.machineId, st.hoopId), machine = findMachine(st.machineId), hoop = findHoop(machine, st.hoopId);
+        embroidery = { files: [], blocked: null, stats: a.plan.stitches.length ? a.stats : null, threads: a.plan.threads, machine: `${machine.brand} ${machine.model}`.trim(), hoop: hoop?.name ?? "" };
+        if (a.plan.stitches.length) for (const format of ["pes", "dst"] as ExportFormat[]) {
+          setExporting(t("at.ex.stepEmb", { format: EXPORT_FORMATS[format].label }));
+          try {
+            const r = await post<{ export: ExportDTO }>(`/api/projects/${project.id}/exports`, { format });
+            const res = await fetch(r.export.downloadUrl, { credentials: "same-origin" });
+            if (!res.ok) throw new ApiError(res.status, "download", `HTTP ${res.status}`);
+            embroidery.files.push({ name: r.export.filename, label: EXPORT_FORMATS[format].label, data: new Uint8Array(await res.arrayBuffer()) });
+          } catch (e) {
+            if (e instanceof ApiError && e.code === "export_blocked") {
+              embroidery.blocked = ((e.details as { issues?: { message: string }[] } | undefined)?.issues ?? []).map((i) => i.message);
+              break;
+            }
+            throw e;
+          }
+        }
+      }
+      if (scene.current) scene.current.snapshot(); // rafraîchit le canevas 3D avant de le copier
+      const { data, name, report } = await buildPack({
+        projectName: project.name, garmentLabel: tr("at.g." + garmentId), fabricLabel: tr(garment.fabric), atlas,
+        input: {
+          garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: 0,
+          labels: { front: "", back: "" },
+        },
+        dpi: 300, view3d: noWebgl ? null : c3d.current, embroidery, tr,
+        locale: pdfLang, date: new Date(), onProgress: setExporting,
+      });
+      saveBlob(new Blob([data as BlobPart], { type: "application/zip" }), name);
+      toast(t(report.dpi < 300 ? "at.ex.doneLow" : "at.ex.done", { n: report.prints.length, e: report.embroidery, dpi: report.dpi }));
+    } catch (e) {
+      toast(t("at.ex.failed", { why: e instanceof ApiError ? errText(e) : e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const snapshot = () => {
     const s = scene.current;
     if (!s) return;
@@ -517,9 +573,13 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
           <button type="button" className="at-ibtn" onClick={() => undo(1)} disabled={!hist.current.past.length} title={t("at.undo")} aria-label={t("at.undo")}><Icon d={ICON.undo} /></button>
           <button type="button" className="at-ibtn" onClick={() => undo(-1)} disabled={!hist.current.future.length} title={t("at.redo")} aria-label={t("at.redo")}><Icon d={ICON.redo} /></button>
           <button type="button" className="at-btn" onClick={snapshot} disabled={noWebgl} data-testid="at-snapshot"><Icon d={ICON.camera} size={17} /> <span className="lbl">{t("at.snapshot")}</span></button>
+          <button type="button" className="at-btn primary" onClick={() => void exportPack()} disabled={!!exporting} data-testid="at-export" title={t("at.ex.hint")}>
+            <Icon d={ICON.export} size={17} /> <span className="lbl">{t("at.ex.button")}</span>
+          </button>
         </div>
       </header>
 
+      {exporting && <p className="at-exporting" role="status" data-testid="at-export-status"><Spinner /> {exporting}</p>}
       <div className="at-body">
         <section className="at-col at-v2" aria-label={t("at.pattern")}>
           <div className="at-chead">

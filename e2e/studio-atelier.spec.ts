@@ -200,3 +200,57 @@ test("atelier : import d'un modèle 3D externe (.obj), gardé dans le navigateur
   await expect(page.getByTestId("at-model-info")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("atelier : pack de production (impressions 300 DPI, fiche PDF, broderie PES et DST)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = trackErrors(page);
+  await signupApi(page);
+  await page.goto("/studio/");
+  await page.getByTestId("new-design").click();
+  await page.getByTestId("demo-02-fleur").click();
+  await page.waitForURL(/\/studio\/p\//);
+  await waitSaved(page);
+  const id = page.url().split("/p/")[1];
+  await page.goto(`/studio/p/${id}/atelier`);
+  await expect(page.getByTestId("atelier")).toBeVisible();
+  await expect(page.getByTestId("at-layers").getByRole("listitem")).toHaveCount(2);
+  await page.getByTestId("at-image-file").setInputFiles("packages/engine/fixtures/motifs/02-fleur.png");
+  await expect(page.getByTestId("at-layers").getByRole("listitem")).toHaveCount(3);
+  await expect.poll(() => sample(page, "at-2d")).toBeGreaterThan(0);
+
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 150_000 }), page.getByTestId("at-export").click()]);
+  expect(download.suggestedFilename()).toMatch(/_pack-production\.zip$/);
+  const buf = await (await import("node:fs/promises")).readFile(await download.path());
+
+  // Lecture de l'archive par son répertoire central.
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), end = buf.length - 22, files = new Map<string, Buffer>();
+  expect(v.getUint32(end, true)).toBe(0x06054b50);
+  for (let i = 0, p = v.getUint32(end + 16, true); i < v.getUint16(end + 10, true); i++) {
+    const size = v.getUint32(p + 20, true), n = v.getUint16(p + 28, true), local = v.getUint32(p + 42, true);
+    const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+    files.set(buf.subarray(p + 46, p + 46 + n).toString("utf8"), buf.subarray(start, start + size));
+    p += 46 + n + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+  }
+  const names = [...files.keys()];
+  expect(names).toContain("fiche-technique.pdf");
+  expect(names).toContain("LISEZ-MOI.txt");
+  expect(names).toContain("apercus/patron.jpg");
+  expect(names.filter((n) => n.startsWith("broderie/")).map((n) => n.split(".").pop()).sort()).toEqual(["dst", "pes"]);
+  expect(files.get("fiche-technique.pdf")!.subarray(0, 8).toString("latin1")).toBe("%PDF-1.4");
+
+  // Devant (image) et dos (texte) : pièces entières à 300 DPI, soit 54 × 72 cm → 6 378 × 8 504 px.
+  for (const name of ["impressions/devant_54x72cm_300dpi.png", "impressions/dos_54x72cm_300dpi.png"]) {
+    const png = files.get(name)!;
+    expect(png, name).toBeTruthy();
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([6378, 8504]);
+    expect(png.subarray(37, 41).toString("latin1")).toBe("pHYs");
+    expect(png.readUInt32BE(41)).toBe(11811); // 300 points par pouce, en points par mètre
+  }
+  // Aucune impression sur les manches : pas de fichier pour elles.
+  expect(names.filter((n) => n.startsWith("impressions/")).length).toBe(2);
+
+  // Les exports de broderie du pack figurent dans l'historique du projet.
+  const list = await page.request.get(`/api/projects/${id}/exports`);
+  expect(((await list.json()).exports as { format: string }[]).map((e) => e.format).sort()).toEqual(["dst", "pes"]);
+  expect(errors).toEqual([]);
+});

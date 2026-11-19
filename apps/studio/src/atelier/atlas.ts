@@ -287,6 +287,58 @@ export class Atlas {
     this.version++;
   }
 
+  /**
+   * Fichier d'impression d'une pièce : ses impressions (textes, images, formes ; jamais la broderie ni le
+   * tissu), à plat, sur fond transparent, à pxPerCm pixels par centimètre. La pièce entière est couverte
+   * (largeur × hauteur du patron). Rend null si la pièce n'a aucune impression visible.
+   */
+  renderPrint(inp: AtlasInput, piece: PieceId, pxPerCm: number): HTMLCanvasElement | null {
+    const g = inp.garment, r = inp.layout.regions[piece];
+    const layers = inp.layers.filter((L) => L.visible && L.kind !== "embroidery" && (L.piece === piece || L.piece === "sheet"));
+    if (!layers.length) return null;
+    const paint = (k: number) => {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(r.w * k)); c.height = Math.max(1, Math.round(r.h * k));
+      const ctx = c.getContext("2d");
+      if (!ctx) throw new Error("canvas");
+      const sx = c.width / r.w, sy = c.height / r.h;
+      for (const L of layers) {
+        const frames = L.piece === "sheet"
+          ? sheetPieces(g).filter((p) => p.piece === piece).map((p) => ({ pre: inverse(p.M), clip: pieceClip(g, p) }))
+          : [{ pre: null, clip: { x: -r.w / 2, y: 0, w: r.w, h: r.h } }];
+        for (const f of frames) {
+          ctx.save();
+          ctx.setTransform(sx, 0, 0, sy, c.width / 2, 0);
+          ctx.beginPath(); ctx.rect(f.clip.x, f.clip.y, f.clip.w, f.clip.h); ctx.clip();
+          if (f.pre) ctx.transform(f.pre.a, f.pre.b, f.pre.c, f.pre.d, f.pre.e, f.pre.f);
+          ctx.translate(L.x, L.y); ctx.rotate((L.rotate * Math.PI) / 180);
+          ctx.imageSmoothingQuality = "high";
+          this.drawLayer(ctx, L, inp);
+          ctx.restore();
+        }
+      }
+      return { c, ctx };
+    };
+    // Essai à basse résolution : une pièce que ses calques ne touchent pas (motif continu ailleurs) n'a pas de fichier.
+    const probe = paint(3), d = probe.ctx.getImageData(0, 0, probe.c.width, probe.c.height).data;
+    let any = false;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 8) { any = true; break; }
+    if (!any) return null;
+    const full = paint(pxPerCm);
+    // Un navigateur qui refuse un canevas trop grand le laisse vide, sans erreur : on le vérifie.
+    const chk = full.ctx.getImageData(0, 0, 1, 1).data.length === 4 && full.c.width === Math.max(1, Math.round(r.w * pxPerCm));
+    const px = Math.max(1, Math.floor(full.c.width / probe.c.width));
+    let seen = false, tested = false;
+    for (let y = 0; y < probe.c.height && !tested; y++) for (let x = 0; x < probe.c.width; x++) {
+      if (d[(y * probe.c.width + x) * 4 + 3] < 250) continue;
+      tested = true;
+      seen = full.ctx.getImageData(Math.min(full.c.width - 1, x * px + (px >> 1)), Math.min(full.c.height - 1, Math.round((y + 0.5) * (full.c.height / probe.c.height))), 1, 1).data[3] > 0;
+      break;
+    }
+    if (!chk || (tested && !seen)) throw new Error("canvas-size");
+    return full.c;
+  }
+
   /** Dessine un calque centré sur (0, 0), en cm ; retourne sa boîte (cm), ou null si rien à mesurer. */
   private drawLayer(ctx: CanvasRenderingContext2D, L: AtelierLayer, inp: AtlasInput): { w: number; h: number } | null {
     if (L.kind === "text") {
