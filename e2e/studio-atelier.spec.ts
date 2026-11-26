@@ -254,3 +254,31 @@ test("atelier : pack de production (impressions 300 DPI, fiche PDF, broderie PES
   expect(((await list.json()).exports as { format: string }[]).map((e) => e.format).sort()).toEqual(["dst", "pes"]);
   expect(errors).toEqual([]);
 });
+
+test("atelier : vidéo de broderie (format vertical, motif brodé point par point puis vêtement en 3D)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = trackErrors(page);
+  await signupApi(page);
+  await page.goto("/studio/");
+  await page.getByTestId("new-design").click();
+  await page.getByTestId("demo-02-fleur").click();
+  await page.waitForURL(/\/studio\/p\//);
+  await waitSaved(page);
+  const id = page.url().split("/p/")[1];
+  await page.goto(`/studio/p/${id}/atelier`);
+  await expect(page.getByTestId("atelier")).toBeVisible();
+  await expect.poll(() => sample(page, "at-3d")).toBeGreaterThan(0);
+
+  const [download] = await Promise.all([page.waitForEvent("download", { timeout: 150_000 }), page.getByTestId("at-video").click()]);
+  expect(download.suggestedFilename()).toMatch(/-broderie\.(mp4|webm)$/);
+  const buf = await (await import("node:fs/promises")).readFile(await download.path());
+  // Un vrai fichier vidéo : conteneur MP4 (« ftyp ») ou WebM (en-tête EBML), d'une taille plausible.
+  const mp4 = buf.subarray(4, 8).toString("latin1") === "ftyp", webm = buf.readUInt32BE(0) === 0x1a45dfa3;
+  expect(mp4 || webm).toBe(true);
+  expect(download.suggestedFilename().endsWith(mp4 ? ".mp4" : ".webm")).toBe(true);
+  expect(buf.length).toBeGreaterThan(60_000);
+  // L'atelier est de nouveau disponible après l'enregistrement.
+  await expect(page.getByTestId("at-export-status")).toHaveCount(0);
+  await expect(page.getByTestId("at-video")).toBeEnabled();
+  expect(errors).toEqual([]);
+});

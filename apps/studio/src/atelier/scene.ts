@@ -317,6 +317,8 @@ export class GarmentScene {
   setBackdrop(b: Backdrop) { this.backdrop = b; this.paintBackdrop(); }
   /** Cintre affiché sur demande ; jamais sous une capuche relevée, qui le recouvrirait. */
   setHanger(on: boolean) { this.hangerOn = on; this.hanger.visible = on && !(this.g?.hood && this.model === "sim"); }
+  /** Place la caméra à un angle donné autour du vêtement (radians ; 0 = face), sans transition. */
+  setAngle(theta: number) { this.turntable = false; this.cam.goal = null; this.cam.theta = theta; }
   resetView() { this.turntable = false; this.cam.goal = 0; this.cam.phi = 0.08; this.resize(); }
   /** Image PNG de la vue 3D telle qu'affichée (fond de studio compris). */
   snapshot(): string {

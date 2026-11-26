@@ -10,11 +10,12 @@ import "@fontsource/caveat/600.css";
 import "@fontsource/jetbrains-mono/700.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { analyze, EXPORT_FORMATS, findHoop, findMachine, planBounds, type Design, type ExportFormat } from "@vyra/engine";
+import { analyze, EXPORT_FORMATS, findHoop, findMachine, planBounds, safeFileName, type Design, type ExportFormat } from "@vyra/engine";
 import { renderPlan } from "@vyra/engine/browser";
 import { ApiError, get, Icon, post, saveBlob, Segmented, Spinner, useErrorText, useI18n, useToast } from "@vyra/ui";
 import type { ExportDTO, ProjectDTO } from "@vyra/shared";
 import { buildPack, type EmbroideryFiles } from "../atelier/export/production.js";
+import { recordVideo } from "../atelier/export/video.js";
 import { STUDIO_DICTS } from "../i18n.js";
 import { Atlas, FONTS, fontOf, pickLayer, type AtelierLayer, type EmbroideryArt, type ImageLayer, type Placement, type PrintType, type RenderMode, type ShapeLayer, type TextLayer } from "../atelier/atlas.js";
 import { clampToSheet, pieceToSheet, sheetExtent, sheetToPiece } from "../atelier/sheet.js";
@@ -155,6 +156,7 @@ const ICON = {
   camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8",
   reset: "M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5",
   export: "M12 3v12M7 10l5 5 5-5M5 21h14",
+  video: "M4 6h11v12H4zM15 10l5-3v10l-5-3",
 };
 
 /** Vignette d'un calque dans la liste : l'image, la forme dans sa couleur, le texte dans sa police. */
@@ -543,6 +545,33 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
     }
   };
 
+  // Vidéo de broderie (format vertical) : le motif se brode point par point, puis le vêtement tourne en 3D.
+  const exportVideo = async () => {
+    if (exporting) return;
+    setExporting(t("at.vid.start"));
+    const was = { turntable, view };
+    setTurntable(false);
+    try {
+      const st = project.settings ?? {};
+      const plan = project.design ? analyze(project.design as Design, st.machineId, st.hoopId).plan : null;
+      const { blob, ext } = await recordVideo({
+        title: project.name, subtitle: `${t("at.g." + garmentId)} · ${fabric}`,
+        counter: (n, total) => t("at.vid.counter", { n: n.toLocaleString(lang), total: total.toLocaleString(lang) }),
+        credit: t("at.vid.credit"), fabric: render === "blueprint" ? "#fbfcfd" : colorway,
+        plan, art: art?.canvas ?? null, view3d: noWebgl ? null : c3d.current,
+        setAngle: (a) => scene.current?.setAngle(a),
+        onProgress: (f) => setExporting(t("at.vid.progress", { p: Math.round(f * 100) })),
+      });
+      saveBlob(blob, `${safeFileName(project.name)}-broderie.${ext}`);
+      toast(t(ext === "mp4" ? "at.vid.done" : "at.vid.doneWebm"));
+    } catch (e) {
+      toast(t(e instanceof Error && e.message === "video-unsupported" ? "at.vid.unsupported" : "at.vid.failed"));
+    } finally {
+      setExporting(null);
+      if (was.view) { scene.current?.view(was.view); setView(was.view); }
+    }
+  };
+
   const snapshot = () => {
     const s = scene.current;
     if (!s) return;
@@ -573,6 +602,9 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
           <button type="button" className="at-ibtn" onClick={() => undo(1)} disabled={!hist.current.past.length} title={t("at.undo")} aria-label={t("at.undo")}><Icon d={ICON.undo} /></button>
           <button type="button" className="at-ibtn" onClick={() => undo(-1)} disabled={!hist.current.future.length} title={t("at.redo")} aria-label={t("at.redo")}><Icon d={ICON.redo} /></button>
           <button type="button" className="at-btn" onClick={snapshot} disabled={noWebgl} data-testid="at-snapshot"><Icon d={ICON.camera} size={17} /> <span className="lbl">{t("at.snapshot")}</span></button>
+          <button type="button" className="at-btn" onClick={() => void exportVideo()} disabled={!!exporting} data-testid="at-video" title={t("at.vid.hint")}>
+            <Icon d={ICON.video} size={17} /> <span className="lbl">{t("at.vid.button")}</span>
+          </button>
           <button type="button" className="at-btn primary" onClick={() => void exportPack()} disabled={!!exporting} data-testid="at-export" title={t("at.ex.hint")}>
             <Icon d={ICON.export} size={17} /> <span className="lbl">{t("at.ex.button")}</span>
           </button>
