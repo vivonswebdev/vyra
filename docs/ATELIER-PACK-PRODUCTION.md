@@ -26,8 +26,13 @@ broderie. Elle est fabriquée dans le navigateur ; seuls les fichiers de broderi
 
 ### Résolution des images importées
 
-Une image importée dans l'atelier est réduite à 1 600 px au plus. Imprimée en grand, elle peut manquer de
-définition : la fiche indique sa résolution réelle à sa taille d'impression et avertit sous 150 DPI.
+L'aperçu de l'atelier utilise une copie de l'image réduite à 1 600 px. Quand l'image importée est plus
+grande, son fichier d'origine est gardé en pleine définition dans le navigateur (IndexedDB, par projet) et
+c'est lui qui sert aux fichiers d'impression. Limites à l'import : 40 Mo et 12 000 px de côté.
+
+Le panneau du calque affiche la netteté de l'image à sa taille d'impression, en DPI. Sous 150 DPI, il
+avertit, et la fiche technique aussi. L'original ne suit pas le projet sur un autre navigateur : sans lui,
+l'export se rabat sur la copie réduite.
 
 ### Navigateurs qui limitent la taille des canevas
 

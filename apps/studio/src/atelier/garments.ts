@@ -1,7 +1,7 @@
 // Atelier vêtement : modèles de vêtements et géométrie des pièces de patron (en centimètres).
 // Tout ce fichier est pur (aucun accès au DOM) : il est partagé par la simulation, la texture et le patron 2D.
 
-export type GarmentId = "tee" | "sweat" | "hoodie";
+export type GarmentId = "tee" | "teeOver" | "sweat" | "hoodie";
 export type PieceId = "front" | "back" | "sleeveL" | "sleeveR";
 export const PIECES: PieceId[] = ["front", "back", "sleeveL", "sleeveR"];
 
@@ -22,10 +22,13 @@ export interface Garment {
   hood: boolean;
   neckDrop: number;
   neckDropBack: number;
+  /** Épaule tombante (coupe oversize) : la manche part plus bas et plus à l'horizontale. */
+  drop?: boolean;
 }
 
 export const GARMENTS: Record<GarmentId, Garment> = {
   tee: { id: "tee", W: 54, H: 72, L: 21, circ: 44, cuff: 40, fabric: "at.fabric.tee", rib: false, hood: false, neckDrop: 8, neckDropBack: 2.2 },
+  teeOver: { id: "teeOver", W: 62, H: 76, L: 26, circ: 52, cuff: 48, fabric: "at.fabric.teeOver", rib: false, hood: false, neckDrop: 8, neckDropBack: 2.2, drop: true },
   sweat: { id: "sweat", W: 58, H: 67, L: 60, circ: 42, cuff: 22, fabric: "at.fabric.sweat", rib: true, hood: false, neckDrop: 8.5, neckDropBack: 2.4 },
   hoodie: { id: "hoodie", W: 60, H: 70, L: 61, circ: 44, cuff: 22, fabric: "at.fabric.hoodie", rib: true, hood: true, neckDrop: 9, neckDropBack: 2.6 },
 };

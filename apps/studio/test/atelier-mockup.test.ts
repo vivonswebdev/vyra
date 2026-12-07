@@ -4,7 +4,7 @@ import { GARMENTS, layoutFor, topEdge } from "../src/atelier/garments.js";
 import { buildMockup, mockupShape } from "../src/atelier/mockup.js";
 
 describe("maquettes 3D", () => {
-  for (const id of ["tee", "sweat", "hoodie"] as const) {
+  for (const id of ["tee", "teeOver", "sweat", "hoodie"] as const) {
     it(`${id} : maillage, normales et coordonnées de texture valides`, () => {
       const g = GARMENTS[id], layout = layoutFor(g), m = buildMockup(g, layout, 1.1);
       expect(m.triangles).toBeGreaterThan(5000);

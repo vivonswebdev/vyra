@@ -63,7 +63,7 @@ export function mockupShape(g: Garment) {
   const torso = (x: number, y: number, z: number) => smax(ellipse(x, z, aOf(y), bOf(y)), y - ytop(x), 3);
 
   // Manches : cônes elliptiques, plus écartés pour un T-shirt, plus près du corps pour les manches longues.
-  const th = (long ? 21 : 43) * (Math.PI / 180);
+  const th = (long ? 21 : g.drop ? 46 : 43) * (Math.PI / 180);
   const r0 = (g.circ / (2 * Math.PI)) * 1.08, r1 = (g.cuff / (2 * Math.PI)) * 1.04;
   const rMid = g.rib ? Math.max(r1 * 1.5, r0 * 0.78) : r1;
   const rOf = (t: number) => {
@@ -76,7 +76,8 @@ export function mockupShape(g: Garment) {
   // Départ de manche : sa ligne du dessus prolonge la pente d'épaule (pas de bosse au-dessus de l'épaule).
   const sleeves = [1, -1].map((s) => ({
     s, key: (s > 0 ? "sleeveL" : "sleeveR") as "sleeveL" | "sleeveR",
-    S: [s * (aTop - 1.5 - Math.cos(th) * r0 * 0.85), yT - 4.2 - Math.sin(th) * r0 * 0.85, 0] as V3,
+    // Épaule tombante : la couture d'emmanchure descend sur le bras, la manche part plus bas et plus loin.
+    S: [s * (aTop - (g.drop ? -0.5 : 1.5) - Math.cos(th) * r0 * 0.85), yT - (g.drop ? 6.2 : 4.2) - Math.sin(th) * r0 * 0.85, 0] as V3,
     d: [s * Math.sin(th), -Math.cos(th), 0] as V3, u: [s * Math.cos(th), Math.sin(th), 0] as V3,
   }));
   const sleeveLocal = (sl: (typeof sleeves)[number], x: number, y: number, z: number) => {

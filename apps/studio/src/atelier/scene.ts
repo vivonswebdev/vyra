@@ -81,7 +81,7 @@ export class GarmentScene {
   private rim!: THREE.DirectionalLight;
   private bg = document.createElement("canvas");
   private bgTex: THREE.CanvasTexture | null = null;
-  private backdrop: Backdrop = { color: "#d9d3c8", leaves: true };
+  private backdrop: Backdrop = { color: "#d9d3c8", shadow: "leaves" };
   private hanger = new THREE.Group();
   private hangerY = 0;
   private hangerOn = true;

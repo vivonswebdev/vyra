@@ -198,6 +198,7 @@ export async function buildPack(inp: PackInput): Promise<{ data: Uint8Array; nam
     pdf.text(M + 64, y, hex.toUpperCase(), { size: 9.5 });
     y += 5.4;
   }
+  if (input.finish && input.finish !== "plain" && input.render !== "blueprint") row(tr("at.finish"), tr("at.fi." + input.finish));
   row(tr("at.print"), tr("at.p." + input.printType));
   row(tr("at.ex.patternDims"), PIECES.map((p) => `${tr("at.pc." + p)} ${num(pieceSize(g, p).w, 0)} × ${num(pieceSize(g, p).h, 0)} cm`).join("   ·   "));
 

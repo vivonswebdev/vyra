@@ -52,6 +52,10 @@ export interface ImageLayer extends LayerBase {
   /** Hauteur / largeur de l'image. */
   aspect: number;
   opacity: number;
+  /** Largeur en pixels de l'image d'origine (avant réduction pour l'aperçu), pour juger sa netteté. */
+  px?: number;
+  /** Numéro de l'original gardé en pleine définition dans ce navigateur, s'il y en a un. */
+  hi?: number;
 }
 /** Forme pleine (bande, triangle, disque), pour composer des motifs. */
 export interface ShapeLayer extends LayerBase {
@@ -69,6 +73,7 @@ export interface EmbroideryArt { canvas: HTMLCanvasElement; wCm: number; hCm: nu
 
 export type RenderMode = "blueprint" | "fabric";
 export type PrintType = "screen" | "puff";
+export type Finish = "plain" | "vintage" | "acid";
 
 export interface AtlasInput {
   garment: Garment;
@@ -84,6 +89,8 @@ export interface AtlasInput {
   labels: { front: string; back: string };
   /** Intensité des plis peints (0 à 1) ; 0,6 par défaut. */
   wrinkles?: number;
+  /** Finition du tissu : uni, délavé vintage (teinte passée), délavé acide (taches décolorées). */
+  finish?: Finish;
 }
 
 export function fontOf(id: FontId) {
@@ -367,6 +374,32 @@ export class Atlas {
     return { w: L.w, h: L.h };
   }
 
+  /**
+   * Délavage : nuages clairs et sombres sur le tissu, toujours les mêmes pour une finition donnée. Vintage :
+   * larges, doux, peu contrastés ; acide : plus petits, nets et très décolorés. Flou par ombre portée.
+   */
+  private wash(ctx: CanvasRenderingContext2D, finish: Finish, layout: Layout, dark: boolean) {
+    let seed = finish === "acid" ? 9173 : 4421;
+    const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const W = layout.width * S, H = layout.height * S, off = 100000, acid = finish === "acid";
+    ctx.save();
+    ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+    ctx.shadowOffsetX = off; ctx.fillStyle = "#000";
+    const n = acid ? 900 : 90;
+    for (let i = 0; i < n; i++) {
+      // Acide : petites marbrures nettes et serrées ; vintage : grands nuages doux.
+      const light = rnd() < (acid ? 0.7 : 0.6), r = (acid ? 1.5 + rnd() * rnd() * 9 : 8 + rnd() * 18) * S;
+      const a = acid ? 0.1 + rnd() * 0.17 : 0.04 + rnd() * 0.06;
+      ctx.shadowColor = light ? `rgba(255,255,255,${dark ? a : a * 0.8})` : `rgba(0,0,0,${a * 0.8})`;
+      ctx.shadowBlur = r * (acid ? 0.7 : 1.1);
+      ctx.beginPath();
+      // Acide : marbrures étirées, en tous sens ; vintage : nuages presque ronds.
+      ctx.ellipse(rnd() * W - off, rnd() * H, r, r * (acid ? 0.08 + rnd() * 0.22 : 0.5 + rnd() * 0.8), rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   private base(ctx: CanvasRenderingContext2D, inp: AtlasInput) {
     const { garment: g, layout } = inp;
     const blue = inp.render === "blueprint";
@@ -395,6 +428,7 @@ export class Atlas {
       }
       ctx.restore();
     }
+    if (!blue && inp.finish && inp.finish !== "plain") this.wash(ctx, inp.finish, layout, dark);
     const ink = blue ? "rgba(60,86,135,.38)" : dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.14)";
     const rib = (x0: number, y0: number, w: number, h: number) => {
       ctx.save();

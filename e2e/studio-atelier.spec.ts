@@ -146,15 +146,27 @@ test("atelier : espace de travail (unités du patron, scène photo, annuler, pho
   await page.getByRole("button", { name: "Sauge" }).click();
   await page.getByRole("switch", { name: "Cintre" }).uncheck();
   await page.getByRole("group", { name: "Lumière" }).getByRole("button", { name: "Douce" }).click();
+  await page.getByRole("group", { name: "Ombre portée" }).getByRole("button", { name: "Fenêtre" }).click();
   await expect.poll(() => sample(page, "at-3d")).toBeGreaterThan(0);
   await page.reload();
   await page.getByRole("tab", { name: "Scène" }).click();
   await expect(page.getByRole("button", { name: "Sauge" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("switch", { name: "Cintre" })).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Ombre portée" }).getByRole("button", { name: "Fenêtre" })).toHaveAttribute("aria-pressed", "true");
+
+  // Coupe oversize et finition délavée : le patron et le vêtement changent, et le choix est gardé.
+  await page.getByRole("tab", { name: "Création" }).click();
+  const plain = await sample(page, "at-2d");
+  await page.getByRole("group", { name: "Vêtement" }).getByRole("button", { name: "Oversize" }).click();
+  await page.getByRole("group", { name: "Finition" }).getByRole("button", { name: "Délavé acide" }).click();
+  await expect.poll(() => sample(page, "at-2d")).not.toBe(plain);
+  await page.reload();
+  await expect(page.getByRole("group", { name: "Vêtement" }).getByRole("button", { name: "Oversize" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Finition" }).getByRole("button", { name: "Délavé acide" })).toHaveAttribute("aria-pressed", "true");
 
   // Photo 3D : un PNG est téléchargé.
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByTestId("at-snapshot").click()]);
-  expect(download.suggestedFilename()).toMatch(/-tee-3d\.png$/);
+  expect(download.suggestedFilename()).toMatch(/-teeOver-3d\.png$/);
   expect(errors).toEqual([]);
 });
 
@@ -217,6 +229,12 @@ test("atelier : pack de production (impressions 300 DPI, fiche PDF, broderie PES
   await page.getByTestId("at-image-file").setInputFiles("packages/engine/fixtures/motifs/02-fleur.png");
   await expect(page.getByTestId("at-layers").getByRole("listitem")).toHaveCount(3);
   await expect.poll(() => sample(page, "at-2d")).toBeGreaterThan(0);
+  // La netteté de l'image à sa taille d'impression est affichée ; agrandie, elle passe sous le seuil conseillé.
+  await expect(page.getByTestId("at-img-dpi")).toContainText(/Netteté à cette taille : \d+ DPI\./);
+  await page.locator("#at-img-w").fill("160");
+  await expect(page.getByTestId("at-img-dpi")).toContainText("l'impression sera floue");
+  await page.locator("#at-img-w").fill("10");
+  await expect(page.getByTestId("at-img-dpi")).not.toContainText("floue");
 
   const [download] = await Promise.all([page.waitForEvent("download", { timeout: 150_000 }), page.getByTestId("at-export").click()]);
   expect(download.suggestedFilename()).toMatch(/_pack-production\.zip$/);

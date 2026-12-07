@@ -14,15 +14,16 @@ import { analyze, EXPORT_FORMATS, findHoop, findMachine, planBounds, safeFileNam
 import { renderPlan } from "@vyra/engine/browser";
 import { ApiError, get, Icon, post, saveBlob, Segmented, Spinner, useErrorText, useI18n, useToast } from "@vyra/ui";
 import type { ExportDTO, ProjectDTO } from "@vyra/shared";
-import { buildPack, type EmbroideryFiles } from "../atelier/export/production.js";
+import { buildPack, imageDpi, LOW_RES_DPI, type EmbroideryFiles } from "../atelier/export/production.js";
 import { recordVideo } from "../atelier/export/video.js";
 import { STUDIO_DICTS } from "../i18n.js";
-import { Atlas, FONTS, fontOf, pickLayer, type AtelierLayer, type EmbroideryArt, type ImageLayer, type Placement, type PrintType, type RenderMode, type ShapeLayer, type TextLayer } from "../atelier/atlas.js";
+import { Atlas, FONTS, fontOf, pickLayer, type AtelierLayer, type EmbroideryArt, type ImageLayer, type Placement, type PrintType, type RenderMode, type ShapeLayer, type TextLayer, type Finish } from "../atelier/atlas.js";
 import { clampToSheet, pieceToSheet, sheetExtent, sheetToPiece } from "../atelier/sheet.js";
 import { AUTO_INK_DARK, autoInk, clampToPiece, GARMENTS, layoutFor, PIECES, type Garment, type GarmentId, type Layout, type PieceId } from "../atelier/garments.js";
 import { PatternView, type LayerPatch, type Unit } from "../atelier/pattern2d.js";
+import type { ShadowKind } from "../atelier/backdrop.js";
 import { fitImported, ModelImportError, parseModelFile, type RawModel } from "../atelier/importModel.js";
-import { deleteModel, loadModel, saveModel } from "../atelier/modelStore.js";
+import { deleteModel, loadModel, loadOriginals, pruneOriginals, saveModel, saveOriginal } from "../atelier/modelStore.js";
 import { GarmentScene, type CameraView, type Fabric, type GarmentModel, type LightPreset, type SceneStats } from "../atelier/scene.js";
 
 const COLORWAYS: { id: string; hex: string }[] = [
@@ -72,14 +73,16 @@ function clampLayer(g: Garment, layout: Layout, L: AtelierLayer, box?: { w: numb
 }
 
 /** Image choisie par l'utilisateur → réduite (1 600 px au plus) et encodée, gardée dans le navigateur. */
-async function importImage(file: File): Promise<{ src: string; aspect: number } | null> {
-  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 15 * 1024 * 1024) return null;
+/** Côté au-delà duquel une image est refusée (mémoire du navigateur). */
+const IMAGE_MAX_SIDE = 12000;
+async function importImage(file: File): Promise<{ src: string; aspect: number; px: number; original: boolean } | null> {
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 40 * 1024 * 1024) return null;
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    if (!img.naturalWidth || !img.naturalHeight) return null;
+    if (!img.naturalWidth || !img.naturalHeight || Math.max(img.naturalWidth, img.naturalHeight) > IMAGE_MAX_SIDE) return null;
     const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(img.naturalWidth * k));
@@ -87,7 +90,8 @@ async function importImage(file: File): Promise<{ src: string; aspect: number } 
     c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
     // PNG et WEBP peuvent être transparents : gardés en PNG ; les photos (JPG) restent en JPG, plus légères.
     const src = file.type === "image/jpeg" ? c.toDataURL("image/jpeg", 0.9) : c.toDataURL("image/png");
-    return { src, aspect: c.height / c.width };
+    // L'aperçu est réduit ; si l'image est plus grande, le fichier d'origine sera gardé pour l'impression.
+    return { src, aspect: c.height / c.width, px: img.naturalWidth, original: k < 1 };
   } catch {
     return null;
   } finally {
@@ -140,8 +144,8 @@ const BACKDROPS: { id: string; hex: string }[] = [
   { id: "sky", hex: "#b7c7d6" }, { id: "white", hex: "#efeee9" }, { id: "charcoal", hex: "#3a3734" },
 ];
 type ViewMode = "pattern" | "split" | "3d";
-interface SceneSaved { backdrop: string; leaves: boolean; light: LightPreset; hanger: boolean; material: Fabric; relief: number; wrinkles: number; unit: Unit; model: GarmentModel; importFlip: boolean }
-const SCENE_DEFAULT: SceneSaved = { backdrop: BACKDROPS[0].hex, leaves: true, light: "studio", hanger: true, material: "cotton", relief: 1, wrinkles: 0.6, unit: "cm", model: "mockup", importFlip: false };
+interface SceneSaved { backdrop: string; shadow: ShadowKind; finish: Finish; light: LightPreset; hanger: boolean; material: Fabric; relief: number; wrinkles: number; unit: Unit; model: GarmentModel; importFlip: boolean }
+const SCENE_DEFAULT: SceneSaved = { backdrop: BACKDROPS[0].hex, shadow: "leaves", finish: "plain", light: "studio", hanger: true, material: "cotton", relief: 1, wrinkles: 0.6, unit: "cm", model: "mockup", importFlip: false };
 const UNIT_K: Record<Unit, number> = { mm: 10, cm: 1, in: 1 / 2.54 };
 
 const ICON = {
@@ -189,7 +193,11 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   const [render, setRender] = useState<RenderMode>(saved?.render ?? "fabric");
   const [colorway, setColorway] = useState(saved?.colorway ?? COLORWAYS[0].hex);
   const [printType, setPrintType] = useState<PrintType>(saved?.printType ?? "screen");
-  const [sc, setSc] = useState<SceneSaved>(() => ({ ...SCENE_DEFAULT, ...saved?.scene }));
+  const [sc, setSc] = useState<SceneSaved>(() => {
+    // Mise en scène gardée avant les ambiances d'ombre : « feuillage » était un simple interrupteur.
+    const old = saved?.scene as (Partial<SceneSaved> & { leaves?: boolean }) | undefined;
+    return { ...SCENE_DEFAULT, ...(old && old.shadow === undefined && old.leaves === false ? { shadow: "none" as ShadowKind } : {}), ...old };
+  });
   const setScene = (p: Partial<SceneSaved>) => setSc((s) => ({ ...s, ...p }));
   const garment = GARMENTS[garmentId];
   const layout = useMemo(() => layoutFor(garment), [garment]);
@@ -351,7 +359,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
     const s = scene.current;
     if (!s) return;
     s.setModel(sc.model);
-    s.setBackdrop({ color: sc.backdrop, leaves: sc.leaves });
+    s.setBackdrop({ color: sc.backdrop, shadow: sc.shadow });
     s.setLight(sc.light);
     s.setHanger(sc.hanger);
     s.setFabric(sc.material, sc.relief, sc.wrinkles);
@@ -368,6 +376,11 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
       else setSc((s) => (s.model === "import" ? { ...s, model: "mockup" } : s));
     })();
     return () => { alive = false; };
+  }, [project.id]);
+  // Originaux d'images qu'aucun calque gardé n'utilise plus : retirés à l'ouverture (l'historique est vide).
+  useEffect(() => {
+    void pruneOriginals(project.id, new Set(layersRef.current.flatMap((l) => (l.kind === "image" && l.hi != null ? [l.hi] : []))));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
   const fitted = useMemo(() => {
     if (!rawModel) return null;
@@ -413,7 +426,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   // Texture et patron : redessinés à chaque changement.
   useEffect(() => {
     atlas.render({
-      garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: sc.model !== "sim" ? 0 : sc.wrinkles,
+      garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: sc.model !== "sim" ? 0 : sc.wrinkles, finish: sc.finish,
       labels: { front: t("at.sheetFront", { fabric: fabric.toUpperCase() }), back: t("at.sheetBack", { fabric: fabric.toUpperCase() }) },
     });
     const pv = pattern.current;
@@ -426,7 +439,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
         },
       });
     }
-  }, [atlas, garment, layout, render, colorway, printType, layers, art, images, selected, fontsTick, t, fabric, sc.unit, sc.wrinkles, sc.model, len]);
+  }, [atlas, garment, layout, render, colorway, printType, layers, art, images, selected, fontsTick, t, fabric, sc.unit, sc.wrinkles, sc.model, sc.finish, len]);
 
   useEffect(() => {
     try {
@@ -446,8 +459,9 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   const addImage = async (file: File) => {
     const im = await importImage(file);
     if (!im) { toast(t("at.imageError")); return; }
-    const w = Math.min(24, garment.W * 0.6);
-    add({ id: newId(layers), kind: "image", piece: "front", x: 0, y: Math.min(garment.H - 6, garment.neckDrop + 8 + (w * im.aspect) / 2), rotate: 0, visible: true, src: im.src, name: file.name.slice(0, 60), w, aspect: im.aspect, opacity: 1 });
+    const w = Math.min(24, garment.W * 0.6), id = newId(layers);
+    if (im.original) await saveOriginal(project.id, id, file);
+    add({ id, kind: "image", piece: "front", x: 0, y: Math.min(garment.H - 6, garment.neckDrop + 8 + (w * im.aspect) / 2), rotate: 0, visible: true, src: im.src, name: file.name.slice(0, 60), w, aspect: im.aspect, opacity: 1, px: im.px, ...(im.original ? { hi: id } : {}) });
   };
   // Forme par défaut : une bande sur toute la feuille, donc tout le tour du vêtement (devant, manches, dos).
   const addShape = () => add({ id: newId(layers), kind: "shape", piece: "sheet", shape: "rect", x: extent.w / 2, y: extent.top + Math.min(40, garment.H * 0.55), rotate: 0, visible: true, w: extent.w, h: 6, fill: "#c23a2b", opacity: 1 });
@@ -526,16 +540,27 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
           }
         }
       }
+      // Impressions : l'image d'origine, en pleine définition, remplace l'aperçu réduit quand elle est gardée.
+      const printImages = new Map<number, CanvasImageSource>(images), urls: string[] = [];
+      const originals = await loadOriginals(project.id);
+      for (const l of layers) {
+        const blob = l.kind === "image" && l.hi != null ? originals.get(l.hi) : undefined;
+        if (!blob) continue;
+        const url = URL.createObjectURL(blob), img = new Image();
+        urls.push(url); img.src = url;
+        try { await img.decode(); printImages.set(l.id, img); } catch { /* original illisible : l'aperçu sert de repli */ }
+      }
       if (scene.current) scene.current.snapshot(); // rafraîchit le canevas 3D avant de le copier
       const { data, name, report } = await buildPack({
         projectName: project.name, garmentLabel: tr("at.g." + garmentId), fabricLabel: tr(garment.fabric), atlas,
         input: {
-          garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: 0,
+          garment, layout, render, colorway, printType, layers, embroidery: art, images: printImages, wrinkles: 0, finish: sc.finish,
           labels: { front: "", back: "" },
         },
         dpi: 300, view3d: noWebgl ? null : c3d.current, embroidery, tr,
         locale: pdfLang, date: new Date(), onProgress: setExporting,
       });
+      urls.forEach((u) => URL.revokeObjectURL(u));
       saveBlob(new Blob([data as BlobPart], { type: "application/zip" }), name);
       toast(t(report.dpi < 300 ? "at.ex.doneLow" : "at.ex.done", { n: report.prints.length, e: report.embroidery, dpi: report.dpi }));
     } catch (e) {
@@ -726,6 +751,10 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                       <>
                         <Range id="at-img-w" label={t("at.size")} min={1} max={160} step={0.5} value={sel.w} format={(v) => `${fmt(v)} × ${fmt(v * sel.aspect)} cm`} onChange={(v) => patch({ w: v })} />
                         <Range id="at-opacity" label={t("at.opacity")} min={0.1} max={1} step={0.01} value={sel.opacity} format={(v) => `${Math.round(v * 100)} %`} onChange={(v) => patch({ opacity: v })} />
+                        {sel.px ? (() => {
+                          const d = imageDpi(sel.px, sel.w);
+                          return <p className={"small num" + (d < LOW_RES_DPI ? " at-warn" : "")} data-testid="at-img-dpi">{t(d < LOW_RES_DPI ? "at.imgDpiLow" : "at.imgDpi", { dpi: d, min: LOW_RES_DPI })}</p>;
+                        })() : null}
                         <p className="small muted">{t("at.imageNote")}</p>
                       </>
                     )}
@@ -791,6 +820,8 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                   ))}
                   <input type="color" className="lg" value={colorway} aria-label={t("at.customColor")} onChange={(e) => { setColorway(e.target.value); setRender("fabric"); }} />
                 </div>
+                <Segmented label={t("at.finish")} value={sc.finish} onChange={(v) => { setScene({ finish: v }); setRender("fabric"); }}
+                  options={(["plain", "vintage", "acid"] as const).map((k) => ({ id: k, label: t("at.fi." + k) }))} />
                 <Segmented label={t("at.render")} value={render} onChange={setRender} options={[{ id: "fabric", label: t("at.r.fabric") }, { id: "blueprint", label: t("at.r.blueprint") }]} />
               </Section>
               <Section title={t("at.appearance")}>
@@ -830,7 +861,8 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                   ))}
                   <input type="color" className="lg" value={sc.backdrop} aria-label={t("at.bgColor")} onChange={(e) => setScene({ backdrop: e.target.value })} />
                 </div>
-                <Toggle id="at-leaves" label={t("at.leaves")} checked={sc.leaves} onChange={(v) => setScene({ leaves: v })} />
+                <Segmented label={t("at.shadow")} value={sc.shadow} onChange={(v) => setScene({ shadow: v })}
+                  options={(["leaves", "window", "blinds", "none"] as const).map((k) => ({ id: k, label: t("at.sd." + k) }))} />
               </Section>
               <Section title={t("at.light")}>
                 <Segmented label={t("at.light")} value={sc.light} onChange={(v) => setScene({ light: v })} options={(["studio", "soft", "contrast"] as const).map((l) => ({ id: l, label: t("at.li." + l) }))} />
