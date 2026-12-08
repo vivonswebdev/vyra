@@ -1,6 +1,6 @@
-import { StrictMode, lazy, Suspense, useRef } from "react";
+import { StrictMode, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import "@vyra/ui/tokens.css";
 import "./styles.css";
 import {
@@ -41,14 +41,12 @@ function AccountPage() {
   );
 }
 
-/** Accueil : la vitrine pour un visiteur, les projets pour un compte connecté. Après une déconnexion, l'écran de connexion. */
+/** Accueil : la vitrine pour un visiteur, les projets pour un compte connecté. */
 function Home() {
   const { user, loading } = useSession();
-  const had = useRef(false);
-  if (user) had.current = true;
   if (loading) return <div className="auth-shell"><Spinner /></div>;
   if (user) return <Dashboard />;
-  return had.current ? <Navigate to="/login" replace /> : <Landing />;
+  return <Landing />;
 }
 
 function App() {

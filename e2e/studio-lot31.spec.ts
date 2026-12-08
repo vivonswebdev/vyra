@@ -124,7 +124,7 @@ test("copier, coller, dupliquer : nouveaux objets décalés, annulables, collabl
 test("erreurs de l'API affichées dans la langue choisie (arabe, néerlandais)", async ({ page }) => {
   const email = await signupApi(page);
   await page.context().clearCookies();
-  await page.goto("/studio/");
+  await page.goto("/studio/login");
   await page.getByTestId("lang-switch").getByRole("button", { name: "ع" }).click();
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await page.locator("input[name=email]").fill(email);

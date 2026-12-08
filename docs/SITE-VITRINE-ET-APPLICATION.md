@@ -3,7 +3,7 @@
 ## Ce qui existe
 
 - **Page d'accueil** (`/studio/`) : un visiteur sans compte voit la vitrine ; un compte connecté voit ses projets.
-  Après une déconnexion, l'écran de connexion s'affiche.
+  Après une déconnexion, la vitrine s'affiche de nouveau.
 - **Essai sans compte** : la maquette 3D de l'atelier tourne dans la page ; on change le vêtement, la couleur et le texte.
 - **Application installable (PWA)** : manifeste `apps/studio/public/manifest.webmanifest`, icônes dans
   `apps/studio/public/icons/`, service worker `apps/studio/public/sw.js`.

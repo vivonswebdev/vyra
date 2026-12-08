@@ -81,6 +81,8 @@ test("déconnexion puis reconnexion : les projets sont retrouvés", async ({ pag
   await expect(page.getByText("Projet persistant")).toBeVisible();
   await page.getByTestId("user-menu").click();
   await page.getByRole("menuitem", { name: "Se déconnecter" }).click();
+  await expect(page.getByTestId("landing")).toBeVisible();
+  await page.getByRole("link", { name: "Se connecter" }).click();
   await expect(page).toHaveURL(/\/studio\/login/);
   await page.locator("input[name=email]").fill(email);
   await page.locator("input[name=password]").fill(PASSWORD);
