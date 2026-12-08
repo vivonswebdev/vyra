@@ -5,7 +5,7 @@ import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment
 import { type Atlas } from "./atlas.js";
 import { type Backdrop, drawBackdrop } from "./backdrop.js";
 import { bodyAt, buildCloth, hoodPoint, redrape, type Sim, step } from "./cloth.js";
-import { buildMockup, type Mockup } from "./mockup.js";
+import { buildMockup, type Mockup, type Pose } from "./mockup.js";
 import { atlasToPiece, type Garment, type Layout, type PieceId, PX_PER_CM as S } from "./garments.js";
 
 export type CameraView = "front" | "side" | "back";
@@ -86,6 +86,7 @@ export class GarmentScene {
   private hanger = new THREE.Group();
   private hangerY = 0;
   private hangerOn = true;
+  private pose: Pose = "hang";
   private fabric: Fabric = "cotton";
   private relief = 1;
   private puff = false;
@@ -121,7 +122,7 @@ export class GarmentScene {
     // Mur de studio juste derrière le vêtement : il reçoit son ombre portée, comme une pièce suspendue
     // devant un fond. Les lumières et le mur suivent la caméra (plateau tournant) : l'éclairage et
     // l'ombre restent ceux d'une photo de face sous tous les angles.
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.2 }));
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.15 }));
     wall.position.z = -26;
     wall.receiveShadow = true;
     this.rig.add(key, key.target, rim, wall);
@@ -227,23 +228,24 @@ export class GarmentScene {
         this.worker.onmessage = (ev: MessageEvent<{ id: number; m: Mockup }>) => { this.pending.get(ev.data.id)?.(ev.data.m); this.pending.delete(ev.data.id); };
       } catch { this.worker = null; }
     }
-    if (!this.worker) return Promise.resolve(buildMockup(g, layout));
+    if (!this.worker) return Promise.resolve(buildMockup(g, layout, 0.7, this.pose));
     const id = ++this.workerSeq;
-    return new Promise((res) => { this.pending.set(id, res); this.worker!.postMessage({ id, g, layout }); });
+    return new Promise((res) => { this.pending.set(id, res); this.worker!.postMessage({ id, g, layout, pose: this.pose }); });
   }
 
   /** Maquette sculptée : maillage calculé une fois par vêtement (gardé en mémoire), immobile. */
   private buildMockupMesh(g: Garment, layout: Layout) {
     // Modèle importé : déjà ajusté par la page ; sinon maquette sculptée du vêtement.
-    const m = this.model === "import" ? this.imported : this.mockCache.get(g.id);
+    const key = `${g.id}:${this.pose}`;
+    const m = this.model === "import" ? this.imported : this.mockCache.get(key);
     if (!m && this.model === "import") return;
     if (!m) {
       this.onBusy?.(true);
       void this.requestMockup(g, layout).then((built) => {
-        this.mockCache.set(g.id, built);
+        this.mockCache.set(key, built);
         this.onBusy?.(false);
-        // Toujours d'actualité (même vêtement, toujours en maquette) : on l'affiche.
-        if (this.g === g && this.model === "mockup" && !this.disposed) this.setGarment(g, layout);
+        // Toujours d'actualité (même vêtement, même présentation, toujours en maquette) : on l'affiche.
+        if (this.g === g && this.model === "mockup" && key === `${g.id}:${this.pose}` && !this.disposed) this.setGarment(g, layout);
       });
       return;
     }
@@ -319,7 +321,14 @@ export class GarmentScene {
   }
   setBackdrop(b: Backdrop) { this.backdrop = b; this.paintBackdrop(); }
   /** Cintre affiché sur demande ; jamais sous une capuche relevée, qui le recouvrirait. */
-  setHanger(on: boolean) { this.hangerOn = on; this.hanger.visible = on && !(this.g?.hood && this.model === "sim"); }
+  setHanger(on: boolean) { this.hangerOn = on; this.hanger.visible = on && !(this.g?.hood && this.model === "sim") && !(this.model === "mockup" && this.pose === "worn"); }
+  /** Présentation de la maquette : à plat sur cintre, ou portée (mannequin invisible, sans cintre). */
+  setPose(p: Pose) {
+    if (p === this.pose) return;
+    this.pose = p;
+    if (this.g && this.model === "mockup") this.setGarment(this.g, this.layout);
+    this.setHanger(this.hangerOn);
+  }
   /** Place la caméra à un angle donné autour du vêtement (radians ; 0 = face), sans transition. */
   setAngle(theta: number) { this.turntable = false; this.cam.goal = null; this.cam.theta = theta; }
   resetView() { this.turntable = false; this.cam.goal = 0; this.cam.phi = 0.08; this.resize(); }
@@ -584,7 +593,7 @@ export class GarmentScene {
       const fps = Math.round((this.statsAcc.frames * 1000) / (now - this.statsAcc.t0));
       this.statsAcc.frames = 0; this.statsAcc.t0 = now;
       if (this.model === "sim") this.onStats?.({ nodes: this.sim.n, constraints: this.sim.ca.length, solverMs: this.statsAcc.solver, fps });
-      else this.onStats?.({ nodes: (this.model === "import" ? this.imported : this.mockCache.get(this.g.id))?.triangles ?? 0, constraints: 0, solverMs: 0, fps });
+      else this.onStats?.({ nodes: (this.model === "import" ? this.imported : this.mockCache.get(`${this.g.id}:${this.pose}`))?.triangles ?? 0, constraints: 0, solverMs: 0, fps });
     }
   }
 

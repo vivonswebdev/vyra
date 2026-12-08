@@ -20,6 +20,32 @@ describe("maquettes 3D", () => {
     });
   }
 
+  for (const id of ["tee", "teeOver", "sweat", "hoodie"] as const) {
+    it(`${id} porté : maillage et dépliage valides, sans cintre`, () => {
+      const g = GARMENTS[id], layout = layoutFor(g), m = buildMockup(g, layout, 1.1, "worn");
+      expect(m.pose).toBe("worn");
+      expect(m.triangles).toBeGreaterThan(5000);
+      for (let i = 0; i < m.position.length; i++) expect(Number.isFinite(m.position[i])).toBe(true);
+      for (let i = 0; i < m.uv.length; i++) expect(m.uv[i]).toBeGreaterThanOrEqual(-1e-6), expect(m.uv[i]).toBeLessThanOrEqual(1 + 1e-6);
+      // Porté : le buste a du volume (plus profond, moins large que la pièce à plat).
+      const flat = buildMockup(g, layout, 1.1);
+      const depth = (q: typeof m) => { let a = -Infinity; for (let i = 2; i < q.position.length; i += 3) a = Math.max(a, q.position[i]); return a; };
+      expect(depth(m)).toBeGreaterThan(depth(flat) + 2);
+    }, 40000);
+  }
+
+  it("hoodie porté : les manches rejoignent la poche, sur le devant", () => {
+    const g = GARMENTS.hoodie, sh = mockupShape(g, "worn");
+    for (const sl of sh.sleeves) {
+      // Coude à l'extérieur du buste ; avant-bras dirigé vers le milieu et l'avant.
+      expect(Math.abs(sl.E[0])).toBeGreaterThan(sh.a0);
+      expect(sl.d2[0] * sl.s).toBeLessThan(0);
+      expect(sl.d2[2]).toBeGreaterThan(0);
+      expect(sl.comp).toBeGreaterThan(0.5);
+      expect(sl.comp).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("encolure ouverte : aucun tissu dans le trou du col, au-dessus de la découpe", () => {
     const g = GARMENTS.tee, m = buildMockup(g, layoutFor(g), 1.1), sh = mockupShape(g);
     for (let i = 0; i < m.position.length; i += 3) {

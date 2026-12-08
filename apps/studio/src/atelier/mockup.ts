@@ -20,7 +20,11 @@ export interface Mockup {
   /** Demi-largeur d'épaules (cm), pour la barre du cintre. */
   shoulder: number;
   triangles: number;
+  pose: Pose;
 }
+
+/** Présentation : « hang » à plat comme sur un cintre ; « worn » en volume, comme porté par un mannequin invisible. */
+export type Pose = "hang" | "worn";
 
 type V3 = [number, number, number];
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -38,34 +42,45 @@ function ellipsoid(x: number, y: number, z: number, r: V3) {
 }
 
 /** Forme d'un vêtement : fonctions de distance de ses parties, découpes et dépliage. */
-export function mockupShape(g: Garment) {
-  const yT = 1, yH = 1 - g.H, long = g.L > 30;
+export function mockupShape(g: Garment, pose: Pose = "hang") {
+  const yT = 1, yH = 1 - g.H, long = g.L > 30, worn = pose === "worn";
   // Tour de poitrine : deux largeurs à plat. Section aplatie, comme un vêtement sur mannequin invisible
   // (vu de face, presque sa largeur à plat).
-  const P = 2 * g.W * 0.97, ratio = 0.34;
+  const P = 2 * g.W * 0.97, ratio = worn ? 0.56 : 0.34;
   const a0 = P / (Math.PI * (3 * (1 + ratio) - Math.sqrt((3 + ratio) * (1 + 3 * ratio)))), b0 = a0 * ratio;
   const aTop = a0 * 0.93, bTop = b0 * 0.78;
   const ribH = g.rib ? 6 : 0;
   const aOf = (y: number) => {
     const t = (yT - y) / g.H;
     let s = 0.93 + 0.07 * smooth(0, 0.22, t);
-    if (ribH) s *= 1 - 0.07 * smooth(1 - ribH / g.H, 1, t);
+    if (ribH) s *= 1 - (worn ? 0.13 : 0.07) * smooth(1 - (ribH + (worn ? 3 : 0)) / g.H, 1 - (worn ? ribH * 0.6 : 0) / g.H, t);
+    // Porté : épaules marquées, taille un peu rentrée, tissu qui blouse au-dessus de la côte.
+    if (worn) s *= 1 + 0.03 * smooth(0.05, 0.2, t) - 0.045 * smooth(0.25, 0.6, t) * (1 - smooth(0.7, 0.86, t)) + (ribH ? 0.03 * smooth(0.62, 0.82, t) : 0);
     return a0 * s;
   };
   const bOf = (y: number) => {
     const t = (yT - y) / g.H;
     let s = 0.8 + 0.2 * smooth(0, 0.3, t) + 0.06 * t;
-    if (ribH) s *= 1 - 0.08 * smooth(1 - ribH / g.H, 1, t);
+    if (ribH) s *= 1 - (worn ? 0.14 : 0.08) * smooth(1 - (ribH + (worn ? 3 : 0)) / g.H, 1 - (worn ? ribH * 0.6 : 0) / g.H, t);
+    if (worn) s *= 1 + 0.08 * smooth(0.08, 0.3, t) * (1 - smooth(0.4, 0.75, t));
     return b0 * s;
   };
   const nw = g.W * 0.2 * (aTop / (g.W / 2)); // demi-largeur d'encolure, à l'échelle de la maquette
-  const ytop = (x: number) => yT - 4.2 * Math.pow(clamp((Math.abs(x) - nw) / (aTop - nw), 0, 1), 1.1);
-  const torso = (x: number, y: number, z: number) => smax(ellipse(x, z, aOf(y), bOf(y)), y - ytop(x), 3);
+  const ytop = (x: number) => yT - (worn ? 5.4 : 4.2) * Math.pow(clamp((Math.abs(x) - nw) / (aTop - nw), 0, 1), 1.1);
+  // Mains dans la poche (hoodie porté) : deux bosses sous la poche, où entre le bout des manches.
+  const hands: V3[] = [];
+  const torso = (x: number, y: number, z: number) => {
+    let d = smax(ellipse(x, z, aOf(y), bOf(y)), y - ytop(x), 3);
+    for (const c of hands) d = smin(d, ellipsoid(x - c[0], y - c[1], z - c[2], [7, 5.6, 4.6]), 3.5);
+    return d;
+  };
 
   // Manches : cônes elliptiques, plus écartés pour un T-shirt, plus près du corps pour les manches longues.
-  const th = (long ? 21 : g.drop ? 46 : 43) * (Math.PI / 180);
+  // Porté : bras le long du corps ; manches longues pliées au coude (mains dans la poche d'un hoodie).
+  const th = (worn ? (long ? 28 : 30) : long ? 21 : g.drop ? 46 : 43) * (Math.PI / 180);
   const r0 = (g.circ / (2 * Math.PI)) * 1.08, r1 = (g.cuff / (2 * Math.PI)) * 1.04;
   const rMid = g.rib ? Math.max(r1 * 1.5, r0 * 0.78) : r1;
+  const flat = worn ? 0.86 : 0.62;
   const rOf = (t: number) => {
     // Départ adouci (pas de cassure là où la manche entre dans le buste).
     const ease = (u: number) => (u <= 0 ? 0 : u < 0.15 ? (u * u) / 0.3 : u - 0.075) / 0.925;
@@ -73,28 +88,69 @@ export function mockupShape(g: Garment) {
     const k = g.L - 7;
     return t < k ? r0 + (rMid - r0) * Math.min(1, ease(t / k)) : rMid + (r1 - rMid) * smooth(k, g.L - 4, t);
   };
+  const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a: V3): V3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const bent = worn && long, Le = g.L * 0.5;
   // Départ de manche : sa ligne du dessus prolonge la pente d'épaule (pas de bosse au-dessus de l'épaule).
-  const sleeves = [1, -1].map((s) => ({
-    s, key: (s > 0 ? "sleeveL" : "sleeveR") as "sleeveL" | "sleeveR",
-    // Épaule tombante : la couture d'emmanchure descend sur le bras, la manche part plus bas et plus loin.
-    S: [s * (aTop - (g.drop ? -0.5 : 1.5) - Math.cos(th) * r0 * 0.85), yT - (g.drop ? 6.2 : 4.2) - Math.sin(th) * r0 * 0.85, 0] as V3,
-    d: [s * Math.sin(th), -Math.cos(th), 0] as V3, u: [s * Math.cos(th), Math.sin(th), 0] as V3,
-  }));
+  const sleeves = [1, -1].map((s) => {
+    const S: V3 = [s * (aTop - (g.drop ? -0.5 : 1.5) - Math.cos(th) * r0 * 0.85), yT - (g.drop ? 6.2 : 4.2) - Math.sin(th) * r0 * 0.85, 0];
+    const d = unit([s * Math.sin(th), -Math.cos(th), bent ? 0.14 : 0]);
+    const u = unit((() => { const u0: V3 = [s * Math.cos(th), Math.sin(th), 0], k = dot(u0, d); return [u0[0] - k * d[0], u0[1] - k * d[1], u0[2] - k * d[2]] as V3; })());
+    let w = cross(d, u); if (w[2] < 0) w = [-w[0], -w[1], -w[2]];
+    const sl = { s, key: (s > 0 ? "sleeveL" : "sleeveR") as "sleeveL" | "sleeveR", S, d, u, w, E: S, d2: d, u2: u, w2: w, n: d, c: 1, comp: 1 };
+    if (bent) {
+      // Coude, puis avant-bras vers la poche (hoodie) ou simplement ramené devant la hanche (sweat).
+      const E: V3 = [S[0] + d[0] * Le, S[1] + d[1] * Le, S[2] + d[2] * Le];
+      // Hoodie : la manche entre dans la poche par le côté ; son bout est enfoui sous la poche.
+      const yW = g.hood ? yT - 0.69 * g.H : E[1] - (g.L - Le) * 0.8;
+      const W: V3 = g.hood ? [s * 11, yW, bOf(yW) * Math.sqrt(1 - (11 / aOf(yW)) ** 2) - 1.8] : [s * (aOf(yW) * 0.86), yW, bOf(yW) * 0.75 + 4];
+      const d2 = unit([W[0] - E[0], W[1] - E[1], W[2] - E[2]]);
+      // Repère de l'avant-bras : celui du bras, tourné de l'angle du coude (les deux coïncident au pli).
+      const k = unit(cross(d, d2)), cs = dot(d, d2), sn = Math.hypot(...cross(d, d2));
+      const rot = (v: V3): V3 => { const kv = cross(k, v), kd = dot(k, v) * (1 - cs); return [v[0] * cs + kv[0] * sn + k[0] * kd, v[1] * cs + kv[1] * sn + k[1] * kd, v[2] * cs + kv[2] * sn + k[2] * kd]; };
+      const n = unit([d[0] + d2[0], d[1] + d2[1], d[2] + d2[2]]);
+      // La manche est plus longue que le trajet coude-poche : le tissu se tasse (dépliage comprimé).
+      Object.assign(sl, { E, d2, u2: rot(u), w2: rot(w), n, c: dot(d2, n), comp: Math.min(1, Math.hypot(W[0] - E[0], W[1] - E[1], W[2] - E[2]) / (g.L - Le)) });
+      if (g.hood) hands.push([W[0] + d2[0] * 4.5, W[1] + d2[1] * 4.5, W[2] + d2[2] * 4.5 + 0.6]);
+    }
+    return sl;
+  });
+  /** Coordonnées dans la manche : t le long de l'axe, (ru, rw) dans la section ; tu : t pour le dépliage
+   *  (continu au coude : près du pli, les lignes de niveau suivent le plan du pli). */
   const sleeveLocal = (sl: (typeof sleeves)[number], x: number, y: number, z: number) => {
-    const qx = x - sl.S[0], qy = y - sl.S[1];
-    return { t: qx * sl.d[0] + qy * sl.d[1], ru: qx * sl.u[0] + qy * sl.u[1], rw: z };
+    if (bent) {
+      const q: V3 = [x - sl.E[0], y - sl.E[1], z - sl.E[2]], D = dot(q, sl.n);
+      const fore = D > 0, ax = fore ? sl.d2 : sl.d, a = dot(q, ax);
+      const shear = D / sl.c - a, k = 1 - smooth(0, 10, Math.abs(D) / sl.c);
+      const m = fore ? sl.comp : 1;
+      return { t: Le + a / m, tu: Le + (a + shear * k) / m, ru: dot(q, fore ? sl.u2 : sl.u), rw: dot(q, fore ? sl.w2 : sl.w) };
+    }
+    const q: V3 = [x - sl.S[0], y - sl.S[1], z - sl.S[2]], t = dot(q, sl.d);
+    return { t, tu: t, ru: dot(q, sl.u), rw: dot(q, sl.w) };
   };
   const sleeve = (sl: (typeof sleeves)[number], x: number, y: number, z: number) => {
+    if (bent) {
+      // Deux tubes (bras, avant-bras) et une rotule au coude, unis en douceur.
+      const q1: V3 = [x - sl.S[0], y - sl.S[1], z - sl.S[2]], t1 = dot(q1, sl.d);
+      const q2: V3 = [x - sl.E[0], y - sl.E[1], z - sl.E[2]], t2 = dot(q2, sl.d2), rE = rOf(Le);
+      const ra = rOf(clamp(t1, 0, Le)), rb = rOf(clamp(Le + t2 / sl.comp, Le, g.L + 4));
+      const up = smax(smax(ellipse(dot(q1, sl.u), dot(q1, sl.w), ra, ra * flat), -(t1 + 2.5), 4), t1 - Le, 2);
+      const fo = smax(smax(ellipse(dot(q2, sl.u2), dot(q2, sl.w2), rb, rb * flat), -t2, 2), t2 - ((g.L - Le) * sl.comp + 1), 2);
+      const ball = ellipsoid(q2[0], q2[1], q2[2], [rE, rE, rE * flat]);
+      return smin(smin(up, fo, 3), ball, 2.5);
+    }
     const { t, ru, rw } = sleeveLocal(sl, x, y, z);
     // Tube limité en douceur aux deux bouts : court dans le buste (il ne ressort pas au-dessus de l'épaule).
     const r = rOf(Math.min(t, g.L + 4));
-    return smax(smax(ellipse(ru, rw, r, r * 0.62), -(t + 2.5), 4), t - (g.L + 4), 2);
+    return smax(smax(ellipse(ru, rw, r, r * flat), -(t + 2.5), 4), t - (g.L + 4), 2);
   };
 
   // Capuche posée dans le dos et col qui en part (hoodie).
   // Capuche à plat dans le dos : deux moitiés arrondies et une couture au milieu, plus étroite en bas.
   const hoodR: V3 = [8.6, 14, 4.6];
-  const hoodCs: V3[] = [[5.6, yT - 13, -(bTop + 3.2)], [-5.6, yT - 13, -(bTop + 3.2)]];
+  const hoodY = yT - 13, hoodZ = -(bTop + 3.2);
+  const hoodCs: V3[] = [[5.6, hoodY, hoodZ], [-5.6, hoodY, hoodZ]];
   const drop = (z: number) => g.neckDropBack + (g.neckDrop - g.neckDropBack) * smooth(-bTop * 0.6, bTop * 0.6, z);
   const yrim = (x: number, z: number) => yT + 0.2 - drop(z) * Math.sqrt(Math.max(0, 1 - (x / nw) ** 2));
   const ring: V3[] = [];
@@ -114,7 +170,7 @@ export function mockupShape(g: Garment) {
     return Math.sqrt(best) - 2.3;
   };
   const hood = (x: number, y: number, z: number) => {
-    const taper = 1 - 0.35 * smooth(yT - 10, yT - 27, y); // plus étroite vers la pointe
+    const taper = 1 - 0.35 * smooth(hoodY + 3, hoodY - 14, y); // plus étroite vers la pointe
     let d = 1e9;
     for (const c of hoodCs) d = Math.min(d, ellipsoid((x - c[0] * taper) / taper, y - c[1], z - c[2], hoodR) * Math.min(1, taper));
     return smin(d, collar(x, y, z), 3);
@@ -137,7 +193,7 @@ export function mockupShape(g: Garment) {
     const onSleeve = smooth(-0.5, 2.5, torso(x, y, z));
     if (onSleeve > 0) for (const sl of sleeves) {
       if (x * sl.s <= 0) continue;
-      const { t: ts, ru, rw } = sleeveLocal(sl, x, y, z);
+      const { tu: ts, ru, rw } = sleeveLocal(sl, x, y, z);
       const ph = Math.atan2(rw, ru), w = onSleeve * smooth(0, 4, ts) * (1 - smooth(g.L - 3, g.L, ts));
       if (long) {
         // Coude : plis de compression en biais ; au-dessus du poignet : fronces du tissu retenu par la côte.
@@ -146,6 +202,12 @@ export function mockupShape(g: Garment) {
       } else {
         f += w * 0.18 * smooth(2, 8, ts) * Math.sin(ts * 0.6 + ph * 2 + sl.s);
       }
+    }
+    // Poche kangourou (hoodie) : une pièce rapportée sur le devant, ouvertures en biais.
+    if (g.hood && z > 0) {
+      const top = yT - 0.56 * g.H, bot = yH + ribH + 0.5, v = (top - y) / (top - bot);
+      const half = 10.5 + 5.5 * smooth(0.05, 0.6, v);
+      f -= 0.75 * smooth(0, 0.7, half - ax) * smooth(0, 0.7, top - y) * smooth(0, 0.7, y - bot);
     }
     return f;
   };
@@ -161,13 +223,13 @@ export function mockupShape(g: Garment) {
   /** Découpes : on garde là où toutes les valeurs sont positives (encolure, ourlet, poignets). */
   const nzc = bTop + 3;
   const cuts = (x: number, y: number, z: number): number[] => {
-    const inNeck = (x / nw) ** 2 + (z / nzc) ** 2 < 1;
+    // Encolure : on garde sous le bord du col, ou hors de son contour (valeur continue : bord net, sans créneaux).
     // Le col d'un hoodie fait partie de la capuche : il n'est pas entaillé par la découpe d'encolure.
-    const neck = inNeck ? yrim(x, z) - y : 1;
+    const neck = Math.min(1, Math.max(yrim(x, z) - y, ((x / nw) ** 2 + (z / nzc) ** 2 - 1) * 6));
     const out = [g.hood && neck < 0 ? Math.max(neck, torso(x, y, z) - hood(x, y, z)) : neck, y - yH];
     // Poignet : seulement sur la manche (le bas du buste est aussi « loin » sur l'axe de la manche).
     const dt = torso(x, y, z);
-    for (const sl of sleeves) out.push(x * sl.s > aTop * 0.5 && sleeve(sl, x, y, z) < dt + 1 ? g.L - sleeveLocal(sl, x, y, z).t : 1);
+    for (const sl of sleeves) out.push(x * sl.s > (bent ? 2 : aTop * 0.5) && !(bent && g.hood) && sleeve(sl, x, y, z) < dt + 1 ? g.L - sleeveLocal(sl, x, y, z).t : 1);
     return out;
   };
 
@@ -191,7 +253,7 @@ export function mockupShape(g: Garment) {
     // … et à sa section : la poitrine sous l'aisselle, hors du tube de la manche, reste au buste.
     return [...sleeves.map((sl) => {
       const q = sleeveLocal(sl, x, y, z);
-      return Math.min(q.t, dt - sleeve(sl, x, y, z) + 1, x * sl.s - aTop * 0.5, q.ru + rOf(Math.max(0, q.t)) * 1.12);
+      return Math.min(q.t, dt - sleeve(sl, x, y, z) + 1, x * sl.s - (bent ? 2 : aTop * 0.5), q.ru + rOf(Math.max(0, q.t)) * 1.12);
     }), g.hood ? dt - hood(x, y, z) + 0.4 : -1];
   };
   const PARTS = ["sleeveL", "sleeveR", "hood"] as const;
@@ -203,20 +265,26 @@ export function mockupShape(g: Garment) {
     }
     if (which === "hood") { const p = layout.regions.plain; return [p.x0 + p.w / 2, p.y0 + p.h / 2]; }
     const sl = sleeves.find((q) => q.key === which)!, r = layout.regions[which];
-    const { t, ru, rw } = sleeveLocal(sl, x, y, z);
+    const { tu, ru, rw } = sleeveLocal(sl, x, y, z);
     const ph = Math.atan2(rw, ru);
-    return [r.x0 + ((ph + Math.PI) / (2 * Math.PI)) * r.w, r.y0 + clamp(t, 0, g.L)];
+    return [r.x0 + ((ph + Math.PI) / (2 * Math.PI)) * r.w, r.y0 + clamp(tu, 0, g.L)];
   };
 
-  return { yT, yH, a0, b0, aTop, bTop, nw, th, sleeves, sdf, base, cuts, seams, PARTS, atlasOf, yrim };
+  // Encombrement (cm) : demi-largeur et profondeur vers l'avant, bras compris.
+  const ext = { x: a0 + 8 + g.L * Math.sin(th) + 4, zf: b0 * 1.15 + 6 };
+  if (bent) for (const sl of sleeves) {
+    const wz = Math.max(sl.E[2], sl.E[2] + sl.d2[2] * (g.L - Le) * sl.comp);
+    ext.x = Math.max(a0 + 6, Math.abs(sl.E[0]) + r0 + 5); ext.zf = Math.max(ext.zf, wz + r0 + 4);
+  }
+  return { yT, yH, a0, b0, aTop, bTop, nw, th, sleeves, sdf, base, cuts, seams, PARTS, atlasOf, yrim, ext, pose };
 }
 
 /** Maille la maquette d'un vêtement. h : pas de la grille (cm) ; 0,7 donne des plis nets. */
-export function buildMockup(g: Garment, layout: Layout, h = 0.7): Mockup {
-  const sh = mockupShape(g);
-  const xm = sh.a0 + 8 + g.L * Math.sin(sh.th) + 4;
+export function buildMockup(g: Garment, layout: Layout, h = 0.7, pose: Pose = "hang"): Mockup {
+  const sh = mockupShape(g, pose);
+  const xm = sh.ext.x;
   const x0 = -xm, y0 = sh.yH - 3, z0 = -(sh.bTop + (g.hood ? 14 : 6)) - 2;
-  const nx = Math.ceil((2 * xm) / h) + 1, ny = Math.ceil((sh.yT + (g.hood ? 8 : 5) - y0) / h) + 1, nz = Math.ceil((sh.b0 * 1.15 + 6 - z0) / h) + 1;
+  const nx = Math.ceil((2 * xm) / h) + 1, ny = Math.ceil((sh.yT + (g.hood ? 8 : 5) - y0) / h) + 1, nz = Math.ceil((sh.ext.zf - z0) / h) + 1;
   const val = new Float32Array(nx * ny * nz);
   const at = (i: number, j: number, k: number) => (k * ny + j) * nx + i;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) val[at(i, j, k)] = sh.sdf(x0 + i * h, y0 + j * h, z0 + k * h);
@@ -347,5 +415,5 @@ export function buildMockup(g: Garment, layout: Layout, h = 0.7): Mockup {
       cords.push(line);
     }
   }
-  return { position: new Float32Array(P), normal: new Float32Array(N), uv: new Float32Array(U), ao: new Float32Array(O), cords, top: sh.yT, shoulder: sh.aTop, triangles: P.length / 9 };
+  return { position: new Float32Array(P), normal: new Float32Array(N), uv: new Float32Array(U), ao: new Float32Array(O), cords, top: sh.yT, shoulder: sh.aTop, triangles: P.length / 9, pose };
 }

@@ -91,6 +91,8 @@ export interface AtlasInput {
   wrinkles?: number;
   /** Finition du tissu : uni, délavé vintage (teinte passée), délavé acide (taches décolorées). */
   finish?: Finish;
+  /** Couleur des bords-côtes (poignets, ceinture) quand elle diffère du vêtement. */
+  ribColor?: string | null;
 }
 
 export function fontOf(id: FontId) {
@@ -432,6 +434,7 @@ export class Atlas {
     const ink = blue ? "rgba(60,86,135,.38)" : dark ? "rgba(255,255,255,.12)" : "rgba(0,0,0,.14)";
     const rib = (x0: number, y0: number, w: number, h: number) => {
       ctx.save();
+      if (!blue && g.rib && inp.ribColor) { ctx.fillStyle = inp.ribColor; ctx.fillRect(x0 * S, y0 * S, w * S, h * S); }
       ctx.fillStyle = blue ? "rgba(205,214,228,.55)" : dark ? "rgba(255,255,255,.04)" : "rgba(0,0,0,.05)";
       ctx.fillRect(x0 * S, y0 * S, w * S, h * S);
       ctx.strokeStyle = ink; ctx.lineWidth = 2;

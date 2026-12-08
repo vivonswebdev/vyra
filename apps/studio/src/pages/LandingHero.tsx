@@ -25,7 +25,7 @@ export default function LandingHero() {
     try {
       gs = new GarmentScene(canvas.current!, atlas);
       gs.setBackdrop({ color: "#d9d3c8", shadow: "window" });
-      gs.setHanger(true);
+      gs.setPose("worn");
       gs.start();
       gs.turntable = true;
       scene.current = gs;

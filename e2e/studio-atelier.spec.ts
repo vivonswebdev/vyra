@@ -114,6 +114,8 @@ test("atelier : image importée et motif continu sur tout le vêtement (devant, 
 });
 
 test("atelier : espace de travail (unités du patron, scène photo, annuler, photo 3D)", async ({ page }) => {
+  // Scénario le plus long (trois rechargements, maquettes recalculées) : délai élargi, surtout sur mobile.
+  test.setTimeout(240_000);
   const errors = trackErrors(page);
   await signupApi(page);
   await page.goto("/studio/");
@@ -144,13 +146,20 @@ test("atelier : espace de travail (unités du patron, scène photo, annuler, pho
   // Scène : fond, ombre de feuillage, lumière, cintre ; gardés dans le navigateur.
   await page.getByRole("tab", { name: "Scène" }).click();
   await page.getByRole("button", { name: "Sauge" }).click();
+  // Présentation portée par défaut (sans cintre) ; sur cintre, le cintre peut être masqué.
+  await expect(page.getByRole("group", { name: "Présentation" }).getByRole("button", { name: "Porté" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("group", { name: "Présentation" }).getByRole("button", { name: "Sur cintre" }).click();
   await page.getByRole("switch", { name: "Cintre" }).uncheck();
+  await page.getByRole("button", { name: "Assorti au vêtement" }).click();
+  await expect(page.getByRole("button", { name: "Assorti au vêtement" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Sauge" }).click();
   await page.getByRole("group", { name: "Lumière" }).getByRole("button", { name: "Douce" }).click();
   await page.getByRole("group", { name: "Ombre portée" }).getByRole("button", { name: "Fenêtre" }).click();
   await expect.poll(() => sample(page, "at-3d")).toBeGreaterThan(0);
   await page.reload();
   await page.getByRole("tab", { name: "Scène" }).click();
   await expect(page.getByRole("button", { name: "Sauge" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("group", { name: "Présentation" }).getByRole("button", { name: "Sur cintre" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("switch", { name: "Cintre" })).not.toBeChecked();
   await expect(page.getByRole("group", { name: "Ombre portée" }).getByRole("button", { name: "Fenêtre" })).toHaveAttribute("aria-pressed", "true");
 

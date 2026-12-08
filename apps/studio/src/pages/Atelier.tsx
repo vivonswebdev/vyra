@@ -22,6 +22,7 @@ import { clampToSheet, pieceToSheet, sheetExtent, sheetToPiece } from "../atelie
 import { AUTO_INK_DARK, autoInk, clampToPiece, GARMENTS, layoutFor, PIECES, type Garment, type GarmentId, type Layout, type PieceId } from "../atelier/garments.js";
 import { PatternView, type LayerPatch, type Unit } from "../atelier/pattern2d.js";
 import type { ShadowKind } from "../atelier/backdrop.js";
+import type { Pose } from "../atelier/mockup.js";
 import { fitImported, ModelImportError, parseModelFile, type RawModel } from "../atelier/importModel.js";
 import { deleteModel, loadModel, loadOriginals, pruneOriginals, saveModel, saveOriginal } from "../atelier/modelStore.js";
 import { GarmentScene, type CameraView, type Fabric, type GarmentModel, type LightPreset, type SceneStats } from "../atelier/scene.js";
@@ -32,7 +33,7 @@ const COLORWAYS: { id: string; hex: string }[] = [
 ];
 const INKS = ["#fbfaf6", "#16181d", "#1f2c5c", "#c23a2b", "#2f56c9", "#e3b23c", "#e58bb0", "#2e6b45"];
 
-interface Saved { garment: GarmentId; render: RenderMode; colorway: string; printType: PrintType; layers: AtelierLayer[]; scene?: Partial<SceneSaved> }
+interface Saved { garment: GarmentId; render: RenderMode; colorway: string; ribColor?: string | null; printType: PrintType; layers: AtelierLayer[]; scene?: Partial<SceneSaved> }
 const storeKey = (id: string) => `vyra.atelier.${id}`;
 function loadSaved(id: string): Saved | null {
   try {
@@ -144,8 +145,14 @@ const BACKDROPS: { id: string; hex: string }[] = [
   { id: "sky", hex: "#b7c7d6" }, { id: "white", hex: "#efeee9" }, { id: "charcoal", hex: "#3a3734" },
 ];
 type ViewMode = "pattern" | "split" | "3d";
-interface SceneSaved { backdrop: string; shadow: ShadowKind; finish: Finish; light: LightPreset; hanger: boolean; material: Fabric; relief: number; wrinkles: number; unit: Unit; model: GarmentModel; importFlip: boolean }
-const SCENE_DEFAULT: SceneSaved = { backdrop: BACKDROPS[0].hex, shadow: "leaves", finish: "plain", light: "studio", hanger: true, material: "cotton", relief: 1, wrinkles: 0.6, unit: "cm", model: "mockup", importFlip: false };
+interface SceneSaved { backdrop: string; shadow: ShadowKind; finish: Finish; light: LightPreset; hanger: boolean; material: Fabric; relief: number; wrinkles: number; unit: Unit; model: GarmentModel; importFlip: boolean; pose: Pose }
+/** Fond assorti : la couleur du vêtement, assombrie (ton sur ton). */
+const MATCH = "match";
+function shade(hex: string, k: number) {
+  const n = parseInt(/^#?([0-9a-f]{6})$/i.exec(hex)?.[1] ?? "777777", 16);
+  return "#" + [16, 8, 0].map((sh) => Math.round(((n >> sh) & 255) * (1 - k)).toString(16).padStart(2, "0")).join("");
+}
+const SCENE_DEFAULT: SceneSaved = { backdrop: BACKDROPS[0].hex, shadow: "leaves", finish: "plain", light: "studio", hanger: true, material: "cotton", relief: 1, wrinkles: 0.6, unit: "cm", model: "mockup", importFlip: false, pose: "worn" };
 const UNIT_K: Record<Unit, number> = { mm: 10, cm: 1, in: 1 / 2.54 };
 
 const ICON = {
@@ -192,6 +199,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   const [garmentId, setGarmentId] = useState<GarmentId>(saved?.garment ?? "tee");
   const [render, setRender] = useState<RenderMode>(saved?.render ?? "fabric");
   const [colorway, setColorway] = useState(saved?.colorway ?? COLORWAYS[0].hex);
+  const [ribColor, setRibColor] = useState<string | null>(saved?.ribColor ?? null);
   const [printType, setPrintType] = useState<PrintType>(saved?.printType ?? "screen");
   const [sc, setSc] = useState<SceneSaved>(() => {
     // Mise en scène gardée avant les ambiances d'ombre : « feuillage » était un simple interrupteur.
@@ -212,6 +220,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   const [selected, setSelected] = useState<number | null>(() => layers[0]?.id ?? null);
   // Fond réellement visible sous les textes : le plan est presque blanc, le rendu tissu prend la couleur choisie.
   const background = render === "blueprint" ? "#fbfcfd" : colorway;
+  const backdropHex = sc.backdrop === MATCH ? shade(background, 0.38) : sc.backdrop;
   // Une encre automatique (jamais une encre choisie à la main) suit le fond, pour que le texte reste lisible :
   // un texte bleu marine sur un sweat marine devenait invisible.
   useEffect(() => {
@@ -359,11 +368,12 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
     const s = scene.current;
     if (!s) return;
     s.setModel(sc.model);
-    s.setBackdrop({ color: sc.backdrop, shadow: sc.shadow });
+    s.setPose(sc.pose);
+    s.setBackdrop({ color: backdropHex, shadow: sc.shadow });
     s.setLight(sc.light);
     s.setHanger(sc.hanger);
     s.setFabric(sc.material, sc.relief, sc.wrinkles);
-  }, [sc]);
+  }, [sc, backdropHex]);
 
   useEffect(() => {
     let alive = true;
@@ -426,7 +436,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
   // Texture et patron : redessinés à chaque changement.
   useEffect(() => {
     atlas.render({
-      garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: sc.model !== "sim" ? 0 : sc.wrinkles, finish: sc.finish,
+      garment, layout, render, colorway, printType, layers, embroidery: art, images, wrinkles: sc.model !== "sim" ? 0 : sc.wrinkles, finish: sc.finish, ribColor,
       labels: { front: t("at.sheetFront", { fabric: fabric.toUpperCase() }), back: t("at.sheetBack", { fabric: fabric.toUpperCase() }) },
     });
     const pv = pattern.current;
@@ -439,15 +449,15 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
         },
       });
     }
-  }, [atlas, garment, layout, render, colorway, printType, layers, art, images, selected, fontsTick, t, fabric, sc.unit, sc.wrinkles, sc.model, sc.finish, len]);
+  }, [atlas, garment, layout, render, colorway, printType, layers, art, images, selected, fontsTick, t, fabric, sc.unit, sc.wrinkles, sc.model, sc.finish, ribColor, len]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(storeKey(project.id), JSON.stringify({ garment: garmentId, render, colorway, printType, layers, scene: sc } satisfies Saved));
+      localStorage.setItem(storeKey(project.id), JSON.stringify({ garment: garmentId, render, colorway, ribColor, printType, layers, scene: sc } satisfies Saved));
     } catch {
       /* stockage indisponible : la mise en scène n'est simplement pas gardée */
     }
-  }, [project.id, garmentId, render, colorway, printType, layers, sc]);
+  }, [project.id, garmentId, render, colorway, ribColor, printType, layers, sc]);
 
   const sel = layers.find((l) => l.id === selected) ?? null;
   const box = sel ? atlas.boxes.get(sel.id) : undefined;
@@ -554,7 +564,7 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
       const { data, name, report } = await buildPack({
         projectName: project.name, garmentLabel: tr("at.g." + garmentId), fabricLabel: tr(garment.fabric), atlas,
         input: {
-          garment, layout, render, colorway, printType, layers, embroidery: art, images: printImages, wrinkles: 0, finish: sc.finish,
+          garment, layout, render, colorway, printType, layers, embroidery: art, images: printImages, wrinkles: 0, finish: sc.finish, ribColor,
           labels: { front: "", back: "" },
         },
         dpi: 300, view3d: noWebgl ? null : c3d.current, embroidery, tr,
@@ -820,6 +830,12 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                   ))}
                   <input type="color" className="lg" value={colorway} aria-label={t("at.customColor")} onChange={(e) => { setColorway(e.target.value); setRender("fabric"); }} />
                 </div>
+                {garment.rib && (
+                  <div className="at-rib">
+                    <Toggle id="at-rib" label={t("at.ribColor")} checked={ribColor !== null} onChange={(v) => { setRibColor(v ? "#e8501e" : null); setRender("fabric"); }} />
+                    {ribColor !== null && <input type="color" className="lg" value={ribColor} aria-label={t("at.ribColor")} onChange={(e) => setRibColor(e.target.value)} />}
+                  </div>
+                )}
                 <Segmented label={t("at.finish")} value={sc.finish} onChange={(v) => { setScene({ finish: v }); setRender("fabric"); }}
                   options={(["plain", "vintage", "acid"] as const).map((k) => ({ id: k, label: t("at.fi." + k) }))} />
                 <Segmented label={t("at.render")} value={render} onChange={setRender} options={[{ id: "fabric", label: t("at.r.fabric") }, { id: "blueprint", label: t("at.r.blueprint") }]} />
@@ -859,8 +875,11 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                   {BACKDROPS.map((b) => (
                     <button key={b.id} type="button" className="at-sw lg" style={{ background: b.hex }} title={t("at.bg." + b.id)} aria-label={t("at.bg." + b.id)} aria-pressed={sc.backdrop === b.hex} onClick={() => setScene({ backdrop: b.hex })} />
                   ))}
-                  <input type="color" className="lg" value={sc.backdrop} aria-label={t("at.bgColor")} onChange={(e) => setScene({ backdrop: e.target.value })} />
+                  <input type="color" className="lg" value={backdropHex} aria-label={t("at.bgColor")} onChange={(e) => setScene({ backdrop: e.target.value })} />
                 </div>
+                <button type="button" className="at-match" aria-pressed={sc.backdrop === MATCH} onClick={() => setScene({ backdrop: sc.backdrop === MATCH ? BACKDROPS[0].hex : MATCH })}>
+                  <span className="at-sw" style={{ background: shade(background, 0.38) }} /> {t("at.bgMatch")}
+                </button>
                 <Segmented label={t("at.shadow")} value={sc.shadow} onChange={(v) => setScene({ shadow: v })}
                   options={(["leaves", "window", "blinds", "none"] as const).map((k) => ({ id: k, label: t("at.sd." + k) }))} />
               </Section>
@@ -868,8 +887,11 @@ function AtelierView({ project, t, lang, toast }: { project: ProjectDTO; t: Retu
                 <Segmented label={t("at.light")} value={sc.light} onChange={(v) => setScene({ light: v })} options={(["studio", "soft", "contrast"] as const).map((l) => ({ id: l, label: t("at.li." + l) }))} />
               </Section>
               <Section title={t("at.staging")}>
-                <Toggle id="at-hanger" label={t("at.hanger")} checked={sc.hanger} onChange={(v) => setScene({ hanger: v })} />
-                {garment.hood && <p className="small muted">{t("at.hangerHood")}</p>}
+                {sc.model === "mockup" && (
+                  <Segmented label={t("at.pose")} value={sc.pose} onChange={(v) => setScene({ pose: v })} options={(["worn", "hang"] as const).map((k) => ({ id: k, label: t("at.pose." + k) }))} />
+                )}
+                {(sc.model !== "mockup" || sc.pose === "hang") && <Toggle id="at-hanger" label={t("at.hanger")} checked={sc.hanger} onChange={(v) => setScene({ hanger: v })} />}
+                {garment.hood && sc.model === "sim" && <p className="small muted">{t("at.hangerHood")}</p>}
               </Section>
               <p className="small muted at-note">{t("at.snapshotNote")}</p>
             </div>

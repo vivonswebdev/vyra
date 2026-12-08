@@ -143,5 +143,5 @@ export function fitImported(raw: RawModel, g: Garment, layout: Layout, flip = fa
       if (v < 8) shoulder = Math.max(shoulder, Math.abs(x));
     }
   }
-  return { position: P, normal: N, uv, ao, cords: [], top, shoulder: Math.min(shoulder || half, half), triangles: n / 3 };
+  return { position: P, normal: N, uv, ao, cords: [], top, shoulder: Math.min(shoulder || half, half), triangles: n / 3, pose: "hang" };
 }
