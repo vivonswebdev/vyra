@@ -33,6 +33,9 @@ export function InstallButton({ className = "lp-btn" }: { className?: string }) 
   );
 }
 
+/** Vitrine seule (sans serveur de comptes) : les accès au compte sont remplacés par une annonce. */
+export const VITRINE = import.meta.env.VITE_VITRINE === "1";
+
 const STEPS = ["draw", "see", "make"] as const;
 const FEATURES = ["pattern", "mockup", "video", "pack", "embroidery", "langs"] as const;
 
@@ -46,8 +49,8 @@ export default function Landing() {
           <select aria-label={t("lp.language")} value={lang} onChange={(e) => setLang(e.target.value as typeof lang)}>
             <option value="fr">FR</option><option value="nl">NL</option><option value="en">EN</option><option value="ar">AR</option>
           </select>
-          <Link to="/login" className="lp-link">{t("lp.login")}</Link>
-          <Link to="/signup" className="lp-btn primary">{t("lp.start")}</Link>
+          {!VITRINE && <Link to="/login" className="lp-link">{t("lp.login")}</Link>}
+          {!VITRINE && <Link to="/signup" className="lp-btn primary">{t("lp.start")}</Link>}
         </nav>
       </header>
 
@@ -57,8 +60,8 @@ export default function Landing() {
           <h1>{t("lp.h1")}</h1>
           <p className="lp-sub">{t("lp.sub")}</p>
           <div className="lp-cta">
-            <Link to="/signup" className="lp-btn primary big">{t("lp.start")}</Link>
-            <InstallButton className="lp-btn big" />
+            {VITRINE ? <span className="lp-soon" data-testid="lp-soon">{t("lp.soon")}</span> : <Link to="/signup" className="lp-btn primary big">{t("lp.start")}</Link>}
+            <InstallButton className={VITRINE ? "lp-btn primary big" : "lp-btn big"} />
           </div>
           <p className="lp-note">{t("lp.tryNote")}</p>
         </div>
@@ -96,7 +99,7 @@ export default function Landing() {
 
       <section className="lp-final">
         <h2>{t("lp.finalTitle")}</h2>
-        <Link to="/signup" className="lp-btn primary big">{t("lp.start")}</Link>
+        {VITRINE ? <span className="lp-soon">{t("lp.soon")}</span> : <Link to="/signup" className="lp-btn primary big">{t("lp.start")}</Link>}
       </section>
 
       <footer className="lp-foot">

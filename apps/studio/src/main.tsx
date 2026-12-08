@@ -21,7 +21,7 @@ import {
 } from "@vyra/ui";
 import { STUDIO_DICTS } from "./i18n.js";
 import Dashboard, { StudioBar } from "./pages/Dashboard.js";
-import Landing from "./pages/Landing.js";
+import Landing, { VITRINE } from "./pages/Landing.js";
 
 const Editor = lazy(() => import("./pages/Editor.js"));
 const PrepSheet = lazy(() => import("./pages/PrepSheet.js"));
@@ -51,6 +51,8 @@ function Home() {
 
 function App() {
   const app = "Studio";
+  // Vitrine seule : aucune page de compte, tout mène à l'accueil.
+  if (VITRINE) return <Routes><Route path="*" element={<Landing />} /></Routes>;
   return (
     <Routes>
       <Route path="/login" element={<LoginPage app={app} />} />

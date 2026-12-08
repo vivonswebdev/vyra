@@ -268,6 +268,7 @@ const S: Record<string, [string, string, string, string]> = {
   "at.pose.hang": ["Sur cintre", "Op hanger", "On hanger", "على علاقة"],
   "at.bgMatch": ["Assorti au vêtement", "Passend bij het kledingstuk", "Match the garment", "مطابق للقطعة"],
   "at.ribColor": ["Bords-côtes contrastés", "Contrasterende boorden", "Contrast ribbing", "حواف بلون مختلف"],
+  "lp.soon": ["Création de compte : ouverture prochaine", "Account aanmaken: binnenkort beschikbaar", "Account creation: opening soon", "إنشاء الحساب: قريبًا"],
   "at.title": ["Atelier vêtement", "Kledingatelier", "Garment studio", "مشغل الملابس"],
   "at.back": ["Retour à l'éditeur", "Terug naar de editor", "Back to the editor", "العودة إلى المحرر"],
   "at.garment": ["Vêtement", "Kledingstuk", "Garment", "قطعة الملابس"],

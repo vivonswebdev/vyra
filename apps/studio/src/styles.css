@@ -1687,3 +1687,5 @@
 .at-match { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
 .at-match[aria-pressed="true"] { color: var(--accent); border-color: rgb(216 184 146 / 0.45); background: var(--surface-2); }
 .at-match .at-sw { width: 18px; height: 18px; border-radius: 50%; display: inline-block; border: 1px solid rgb(255 255 255 / 0.25); }
+
+.lp-soon { display: inline-flex; align-items: center; min-height: 50px; padding: 0 18px; border-radius: 12px; border: 1px dashed var(--line); color: var(--muted); font-size: 15px; }

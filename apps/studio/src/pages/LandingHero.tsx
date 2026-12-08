@@ -13,7 +13,7 @@ export default function LandingHero() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const scene = useRef<GarmentScene | null>(null);
   const atlas = useMemo(() => new Atlas(), []);
-  const [id, setId] = useState<GarmentId>("teeOver");
+  const [id, setId] = useState<GarmentId>("hoodie");
   const [color, setColor] = useState(COLORS[1]!);
   const [text, setText] = useState("VYRA");
   const [fonts, setFonts] = useState(0);
