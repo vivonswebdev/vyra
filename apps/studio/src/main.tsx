@@ -1,6 +1,6 @@
-import { StrictMode, lazy, Suspense } from "react";
+import { StrictMode, lazy, Suspense, useRef } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import "@vyra/ui/tokens.css";
 import "./styles.css";
 import {
@@ -15,11 +15,13 @@ import {
   Spinner,
   ToastProvider,
   useI18n,
+  useSession,
   VerifyBanner,
   VerifyEmailPage,
 } from "@vyra/ui";
 import { STUDIO_DICTS } from "./i18n.js";
 import Dashboard, { StudioBar } from "./pages/Dashboard.js";
+import Landing from "./pages/Landing.js";
 
 const Editor = lazy(() => import("./pages/Editor.js"));
 const PrepSheet = lazy(() => import("./pages/PrepSheet.js"));
@@ -39,6 +41,16 @@ function AccountPage() {
   );
 }
 
+/** Accueil : la vitrine pour un visiteur, les projets pour un compte connecté. Après une déconnexion, l'écran de connexion. */
+function Home() {
+  const { user, loading } = useSession();
+  const had = useRef(false);
+  if (user) had.current = true;
+  if (loading) return <div className="auth-shell"><Spinner /></div>;
+  if (user) return <Dashboard />;
+  return had.current ? <Navigate to="/login" replace /> : <Landing />;
+}
+
 function App() {
   const app = "Studio";
   return (
@@ -48,7 +60,7 @@ function App() {
       <Route path="/forgot-password" element={<ForgotPasswordPage app={app} />} />
       <Route path="/reset-password" element={<ResetPasswordPage app={app} />} />
       <Route path="/verify-email" element={<VerifyEmailPage app={app} />} />
-      <Route path="/" element={<RequireAuth><Dashboard /></RequireAuth>} />
+      <Route path="/" element={<Home />} />
       <Route path="/account" element={<RequireAuth><AccountPage /></RequireAuth>} />
       <Route
         path="/p/:id"
@@ -98,3 +110,8 @@ createRoot(document.getElementById("root")!).render(
     </BrowserRouter>
   </StrictMode>,
 );
+
+// Application installable : le service worker garde l'interface disponible, jamais les données de l'API.
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => { navigator.serviceWorker.register("/studio/sw.js", { scope: "/studio/" }).catch(() => {}); });
+}

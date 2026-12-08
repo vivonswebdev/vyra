@@ -65,6 +65,7 @@ export class GarmentScene {
   private sim!: Sim;
   private g!: Garment;
   private layout!: Layout;
+  private rig = new THREE.Group();
   private cam = { theta: 0, phi: 0.08, dist: 230, goal: null as number | null };
   private target = new THREE.Vector3(0, -36, 0);
   private fit = 1;
@@ -112,17 +113,19 @@ export class GarmentScene {
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.bias = -0.0004;
     key.shadow.normalBias = 0.5;
-    Object.assign(key.shadow.camera, { left: -110, right: 110, top: 80, bottom: -130, near: 10, far: 500 });
-    key.shadow.radius = 6;
+    Object.assign(key.shadow.camera, { left: -150, right: 150, top: 110, bottom: -150, near: 10, far: 600 });
+    key.shadow.radius = 9;
     key.target.position.set(0, -40, 0);
     const rim = (this.rim = new THREE.DirectionalLight(0xdfe8ff, 1));
     rim.position.set(-120, 40, -120);
-    this.scene.add(key, key.target, rim);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.ShadowMaterial({ opacity: 0.16 }));
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -96;
-    ground.receiveShadow = true;
-    this.scene.add(ground);
+    // Mur de studio juste derrière le vêtement : il reçoit son ombre portée, comme une pièce suspendue
+    // devant un fond. Les lumières et le mur suivent la caméra (plateau tournant) : l'éclairage et
+    // l'ombre restent ceux d'une photo de face sous tous les angles.
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), new THREE.ShadowMaterial({ opacity: 0.2 }));
+    wall.position.z = -26;
+    wall.receiveShadow = true;
+    this.rig.add(key, key.target, rim, wall);
+    this.scene.add(this.rig);
     this.buildHanger();
     this.makeTextures();
     this.mat = new THREE.MeshPhysicalMaterial({
@@ -574,6 +577,7 @@ export class GarmentScene {
     const { theta, phi, dist } = this.cam;
     this.camera.position.set(this.target.x + dist * Math.sin(theta) * Math.cos(phi), this.target.y + dist * Math.sin(phi), this.target.z + dist * Math.cos(theta) * Math.cos(phi));
     this.camera.lookAt(this.target);
+    this.rig.rotation.y = theta;
     this.renderer.render(this.scene, this.camera);
     this.statsAcc.frames++;
     if (now - this.statsAcc.t0 > 500) {

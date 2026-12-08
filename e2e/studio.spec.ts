@@ -7,6 +7,8 @@ test("parcours complet : compte, motif, modification, enregistrement, rechargeme
   const errors = trackErrors(page);
   const email = uniqueEmail("parcours");
   await page.goto("/studio/");
+  await expect(page.getByTestId("landing")).toBeVisible();
+  await page.getByRole("link", { name: "Se connecter" }).click();
   await expect(page).toHaveURL(/\/studio\/login/);
   await page.getByRole("link", { name: "Créer un compte" }).click();
   await page.locator("input[name=displayName]").fill("Atelier Parcours");
